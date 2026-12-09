@@ -48,9 +48,18 @@ class OnlinePBXClient:
     async def close(self) -> None:
         await self.client.aclose()
 
-    async def authenticate(self, *, force: bool = False) -> str:
+    async def authenticate(
+        self,
+        *,
+        force: bool = False,
+        rejected_key: str | None = None,
+    ) -> str:
         async with self._auth_lock:
-            if self._authentication and not force:
+            if self._authentication and (
+                not force or (rejected_key is not None and self._authentication != rejected_key)
+            ):
+                # Another concurrent request may already have refreshed this
+                # rejected key. Reuse that token instead of invalidating it.
                 return self._authentication
             response = await self._post("auth.json", data={"auth_key": self.auth_key}, headers={})
             payload = self._json_object(response)
@@ -70,7 +79,10 @@ class OnlinePBXClient:
             raise ValueError("OnlinePBX ограничивает один запрос интервалом до 7 суток")
 
         for auth_attempt in range(2):
-            key = await self.authenticate(force=auth_attempt > 0)
+            key = await self.authenticate(
+                force=auth_attempt > 0,
+                rejected_key=key if auth_attempt > 0 else None,
+            )
             response = await self._post(
                 "mongo_history/search.json",
                 data={"start_stamp_from": start_epoch, "start_stamp_to": end_epoch},
