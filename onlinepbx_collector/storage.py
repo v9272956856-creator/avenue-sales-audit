@@ -13,6 +13,9 @@ STREAM_NAME = "calls"
 SECTION_ID = 33
 RECORD_KIND = "onlinepbx_call"
 
+# Calls on these three trunks are excluded from persisted OnlinePBX data.
+EXCLUDED_GATEWAYS = frozenset({"78462192121", "79699992750", "73412278095"})
+
 FIELD_COLUMNS = [
     "f_001_unikalnyy_identifikator_zvonka",
     "f_002_data_i_vremya_nachala_zvonka_at", "f_002_data_i_vremya_nachala_zvonka_date",
@@ -76,6 +79,9 @@ class PostgresStore:
         valid: dict[str, dict[str, Any]] = {}
         quarantined: list[dict[str, Any]] = []
         for call in calls:
+            gateway = str(call.get("gateway") or "").strip()
+            if gateway in EXCLUDED_GATEWAYS:
+                continue
             uuid = call.get("uuid")
             if uuid is None or str(uuid).strip() == "":
                 quarantined.append(call)
