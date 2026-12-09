@@ -76,25 +76,29 @@ class PostgresStore:
             values.append((entity_type, str(record_id), updated_at, Jsonb(row)))
         if not values:
             return 0
-        with self.conn.cursor() as cur:
-            cur.executemany(
-                f'''INSERT INTO "{self.schema}".records(entity_type,external_id,source_updated_at,raw)
-                    VALUES (%s,%s,%s,%s)
-                    ON CONFLICT(entity_type,external_id) DO UPDATE SET
-                      source_updated_at=EXCLUDED.source_updated_at,
-                      raw=EXCLUDED.raw, ingested_at=now()''',
-                values,
-            )
-            cur.execute(
-                f'''INSERT INTO "{self.schema}".sync_state(entity_type,last_success_at,max_source_timestamp,complete,rows_seen)
-                    VALUES (%s,now(),%s,false,%s)
-                    ON CONFLICT(entity_type) DO UPDATE SET last_success_at=now(),
-                      max_source_timestamp=GREATEST("{self.schema}".sync_state.max_source_timestamp, EXCLUDED.max_source_timestamp),
-                      rows_seen="{self.schema}".sync_state.rows_seen+EXCLUDED.rows_seen,
-                      complete=false''',
-                (entity_type, max_ts, len(values)),
-            )
-        self.conn.commit()
+        try:
+            with self.conn.cursor() as cur:
+                cur.executemany(
+                    f'''INSERT INTO "{self.schema}".records(entity_type,external_id,source_updated_at,raw)
+                        VALUES (%s,%s,%s,%s)
+                        ON CONFLICT(entity_type,external_id) DO UPDATE SET
+                          source_updated_at=EXCLUDED.source_updated_at,
+                          raw=EXCLUDED.raw, ingested_at=now()''',
+                    values,
+                )
+                cur.execute(
+                    f'''INSERT INTO "{self.schema}".sync_state(entity_type,last_success_at,max_source_timestamp,complete,rows_seen)
+                        VALUES (%s,now(),%s,false,%s)
+                        ON CONFLICT(entity_type) DO UPDATE SET last_success_at=now(),
+                          max_source_timestamp=GREATEST("{self.schema}".sync_state.max_source_timestamp, EXCLUDED.max_source_timestamp),
+                          rows_seen="{self.schema}".sync_state.rows_seen+EXCLUDED.rows_seen,
+                          complete=false''',
+                    (entity_type, max_ts, len(values)),
+                )
+            self.conn.commit()
+        except Exception as exc:
+            self.conn.rollback()
+            raise RuntimeError(f"Не удалось сохранить {entity_type}: {exc}") from exc
         return len(values)
 
     def get_state(self, entity_type: str) -> tuple[int | None, bool] | None:
