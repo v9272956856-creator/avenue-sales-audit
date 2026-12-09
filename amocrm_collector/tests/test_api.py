@@ -32,10 +32,11 @@ class APITests(unittest.TestCase):
         with self.assertRaises(ValueError):
             AmoCRMClient("http://example.amocrm.ru", "token")
 
-    def test_page_size_respects_endpoint_maximums(self):
+    def test_base_resource_page_size_respects_endpoint_maximums(self):
         items = {name: size for name, _, _, size in resources(250)}
-        self.assertEqual(items["events"], 100)
+        self.assertNotIn("events", items)
         self.assertEqual(items["contacts"], 250)
+        self.assertTrue(all(size <= 250 for size in items.values()))
 
     def test_follows_hal_pagination_and_keeps_full_records(self):
         calls = []
