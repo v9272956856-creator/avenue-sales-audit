@@ -1,0 +1,96 @@
+name: amoCRM read-only size audit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Measure API payloads (GET only)
+        env:
+          AMOCRM_ACCESS_TOKEN: ${{ secrets.AMOCRM_ACCESS_TOKEN }}
+          AMOCRM_BASE_URL: https://avenue1.amocrm.ru
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          base = os.environ["AMOCRM_BASE_URL"].rstrip("/") + "/"
+          token = os.environ.get("AMOCRM_ACCESS_TOKEN", "").strip()
+          if not token:
+              raise SystemExit("Не найден GitHub secret AMOCRM_ACCESS_TOKEN.")
+
+          base_host = urllib.parse.urlparse(base).netloc
+
+          def get_page(url):
+              request = urllib.request.Request(
+                  url,
+                  headers={
+                      "Authorization": "Bearer " + token,
+                      "Accept": "application/hal+json",
+                      "User-Agent": "avenue-sales-audit-size-check",
+                  },
+                  method="GET",
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=60) as response:
+                      body = response.read()
+                      return json.loads(body), len(body)
+              except urllib.error.HTTPError as exc:
+                  raise RuntimeError(f"amoCRM вернул HTTP {exc.code}") from None
+
+          def measure(kind, params):
+              query = urllib.parse.urlencode(params)
+              url = urllib.parse.urljoin(base, "api/v4/" + kind) + "?" + query
+              count = payload_bytes = response_bytes = pages = 0
+              while url:
+                  if urllib.parse.urlparse(url).netloc != base_host:
+                      raise RuntimeError("amoCRM вернул ссылку пагинации на неизвестный домен.")
+                  data, page_bytes = get_page(url)
+                  response_bytes += page_bytes
+                  rows = data.get("_embedded", {}).get(kind, []) or []
+                  count += len(rows)
+                  payload_bytes += sum(
+                      len(json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+                      for row in rows
+                  )
+                  pages += 1
+                  next_link = data.get("_links", {}).get("next", {}).get("href")
+                  url = next_link
+                  if url:
+                      time.sleep(0.2)
+              return {
+                  "records": count,
+                  "pages": pages,
+                  "entity_json_bytes": payload_bytes,
+                  "full_http_response_bytes": response_bytes,
+              }
+
+          # All contacts, and all deals in the Physical Department pipeline (379278).
+          contacts = measure("contacts", {"limit": 250, "page": 1})
+          physical_deals = measure("leads", {
+              "limit": 250,
+              "page": 1,
+              "filter[pipeline_id]": "379278",
+          })
+          print(json.dumps({
+              "measurement": "read-only amoCRM API GET; no database writes",
+              "pipeline_id": 379278,
+              "contacts_all": contacts,
+              "physical_department_deals_all_statuses": physical_deals,
+              "bytes_definition": {
+                  "entity_json_bytes": "sum of compact UTF-8 JSON for each returned contact/deal",
+                  "full_http_response_bytes": "sum of raw paginated HTTP response bodies, including API envelopes",
+                  "storage_note": "API payload size is a storage estimate, not exact PostgreSQL JSONB disk usage",
+              },
+          }, ensure_ascii=False, indent=2))
+          PY
