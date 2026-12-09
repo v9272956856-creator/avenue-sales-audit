@@ -7,10 +7,14 @@ class FakeConnection:
     def __init__(self):
         self.statement = None
         self.params = None
+        self.committed = 0
 
     def execute(self, statement, params):
         self.statement = statement
         self.params = params
+
+    def commit(self):
+        self.committed += 1
 
 
 class StorageTests(unittest.TestCase):
@@ -25,6 +29,7 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(store.conn.params[0:2], ("succeeded", 12))
         self.assertEqual(store.conn.params[-1], 7)
         self.assertEqual(store.conn.params[2].obj, {"effective_mode": "full"})
+        self.assertEqual(store.conn.committed, 1)
 
 
 if __name__ == "__main__":
