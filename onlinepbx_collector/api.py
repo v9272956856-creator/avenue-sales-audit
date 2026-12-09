@@ -78,7 +78,9 @@ class OnlinePBXClient:
         if end_epoch - start_epoch > 7 * 24 * 60 * 60:
             raise ValueError("OnlinePBX ограничивает один запрос интервалом до 7 суток")
 
-        for auth_attempt in range(2):
+        max_auth_attempts = 4
+        key: str | None = None
+        for auth_attempt in range(max_auth_attempts):
             key = await self.authenticate(
                 force=auth_attempt > 0,
                 rejected_key=key if auth_attempt > 0 else None,
@@ -93,9 +95,11 @@ class OnlinePBXClient:
                 payload.get("isNotAuth") is True
                 or payload.get("errorCode") == "API_KEY_CHECK_FAILED"
             )
-            if authentication_rejected and auth_attempt == 0:
+            if authentication_rejected and auth_attempt + 1 < max_auth_attempts:
                 # Some history responses report an invalid/expired auth key as
-                # an API_KEY_CHECK_FAILED error instead of isNotAuth.
+                # API_KEY_CHECK_FAILED. Refresh with bounded backoff before
+                # retrying the same window.
+                await asyncio.sleep(min(2**auth_attempt, 8))
                 continue
             if str(payload.get("status")) != "1":
                 code = payload.get("errorCode", "unknown")
