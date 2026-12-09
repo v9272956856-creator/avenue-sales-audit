@@ -28,7 +28,10 @@ def _embedded_ids(lead: dict[str, Any], *names: str) -> set[str]:
     embedded = lead.get("_embedded") or {}
     result: set[str] = set()
     for name in names:
-        for item in embedded.get(name, []) or []:
+        values = embedded.get(name, []) or []
+        if isinstance(values, dict):
+            values = [values]
+        for item in values:
             value = item.get("id") if isinstance(item, dict) else item
             if value is not None:
                 result.add(str(value))
@@ -102,7 +105,7 @@ async def collect_physical_leads(api: AmoCRMClient, store: PostgresStore) -> lis
     leads: list[dict[str, Any]] = []
     params = {
         "filter[pipeline_id]": PHYSICAL_PIPELINE_ID,
-        "with": "contacts,companies",
+        "with": "contacts",
     }
     async for rows in api.pages("api/v4/leads", "leads", page_size=250, params=params):
         store.upsert_page("leads", rows)
