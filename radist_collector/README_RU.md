@@ -1,0 +1,32 @@
+# Сборщик Radist.Online API v2
+
+Read-only сборщик для разделов 17–19 реестра: сообщения, контакты, авторы. Исходный JSON каждого объекта записывается в `source_records.raw_payload`; выбранные поля дополнительно раскладываются в типизированные таблицы, найденные через `field_registry`. Ключи записи — исходные Radist IDs, повторный прогон безопасен.
+
+## Архитектура сбора
+
+1. Список чатов с контактами: `GET /companies/{company_id}/messaging/chats/with_contacts/`, все страницы по `cursor`.
+2. Полный список контактов: `GET /companies/{company_id}/contacts/`, все страницы по `cursor`.
+3. История каждого чата: `GET /companies/{company_id}/messaging/messages/?chat_id=...`, от новых к старым, страницы через `until`.
+4. Первый запуск `--mode full` проходит историю целиком. Повторные `--mode incremental` используют обратный порядок Radist и останавливаются на первом уже сохранённом сообщении чата.
+5. Лимиты API соблюдаются: до 5 обычных запросов/с и 1 тяжёлого запроса/с; при 429/5xx применяется ограниченный exponential backoff.
+
+Для получения сообщений в реальном времени Radist рекомендует подписку на webhooks `messages.create` и `messages.delivery.*`; REST-сверка нужна для первоначального архива и восстановления пропусков. Этот пакет пока реализует REST-получение, workflow не создаёт и не меняет подписки Radist.
+
+## Секреты
+
+GitHub Actions secrets: `DATABASE_URL`, `RADIST_API_KEY`, `RADIST_COMPANY_ID`. API-ключ должен иметь scope `messaging`. Опционально задаётся `RADIST_API_BASE_URL`.
+
+## Запуск
+
+```bash
+python -m radist_collector --mode full
+python -m radist_collector --mode incremental
+```
+
+Локальные проверки:
+
+```bash
+python -m unittest discover -s radist_collector/tests -v
+```
+
+Коллектор не создаёт чаты и не вызывает POST/PUT/PATCH/DELETE на стороне Radist.
