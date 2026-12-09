@@ -1,0 +1,149 @@
+name: Collect amoCRM source data
+
+on:
+  workflow_dispatch:
+    inputs:
+      amocrm_base_url:
+        description: "HTTPS account URL, for example https://your-account.amocrm.ru"
+        required: true
+        type: string
+      mode:
+        description: "Use auto for full first load and incremental updates afterward"
+        required: true
+        default: auto
+        type: choice
+        options:
+          - auto
+          - full
+          - incremental
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avenue-audit-amocrm-collector
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    name: Collect amoCRM records
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Check out project
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install collector dependencies
+        run: python -m pip install -r amocrm_collector/requirements.txt
+
+      - name: Validate amoCRM account URL
+        env:
+          AMOCRM_BASE_URL: ${{ inputs.amocrm_base_url }}
+        run: |
+          python - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+
+          value = os.environ["AMOCRM_BASE_URL"].strip()
+          parsed = urlsplit(value)
+          host = (parsed.hostname or "").lower()
+          allowed = host.endswith(".amocrm.ru") or host.endswith(".amocrm.com")
+          if parsed.scheme != "https" or not allowed or parsed.username or parsed.password:
+              raise SystemExit("Укажите HTTPS-адрес аккаунта вида https://имя-аккаунта.amocrm.ru")
+          if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+              raise SystemExit("Укажите только базовый адрес аккаунта без пути и параметров.")
+          print(f"Проверен домен аккаунта: {host}")
+          PY
+
+      - name: Prepare database connection
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_SESSION_POOLER: ${{ secrets.DATABASE_SESSION_POOLER }}
+          DATABASE_PASSWORD: ${{ secrets.DATABASE_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import os
+          from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+
+          project_ref = "jfwxsamzwndvkuevbyjk"
+          password = os.environ.get("DATABASE_PASSWORD", "")
+          uri = os.environ.get("DATABASE_URL", "").strip()
+          source = os.environ.get("DATABASE_SESSION_POOLER", "").strip()
+
+          def validate_host(host):
+              if host != f"db.{project_ref}.supabase.co" and not host.endswith(".pooler.supabase.com"):
+                  raise SystemExit("Database host is not the expected Supabase endpoint; check the connection secret.")
+
+          def add_ssl(query):
+              values = parse_qsl(query, keep_blank_values=True)
+              if not any(key == "sslmode" for key, _ in values):
+                  values.append(("sslmode", "require"))
+              return urlencode(values)
+
+          if not uri:
+              if not source:
+                  raise SystemExit("Add DATABASE_URL or DATABASE_SESSION_POOLER in GitHub Actions secrets.")
+              if "://" in source:
+                  parts = urlsplit(source)
+                  if parts.scheme not in ("postgres", "postgresql") or not parts.hostname:
+                      raise SystemExit("DATABASE_SESSION_POOLER must be a PostgreSQL URI or Supabase pooler host.")
+                  validate_host(parts.hostname)
+                  username = parts.username or f"postgres.{project_ref}"
+                  embedded_password = parts.password
+                  placeholder = "[YOUR-DATABASE-PASSWORD]" in source or "[YOUR-PASSWORD]" in source
+                  if embedded_password is None or placeholder:
+                      if not password:
+                          raise SystemExit("DATABASE_PASSWORD is needed because the connection URI has no database password.")
+                      netloc = f"{quote(username, safe='')}:{quote(password, safe='')}@{parts.hostname}"
+                      if parts.port:
+                          netloc += f":{parts.port}"
+                      uri = urlunsplit(("postgresql", netloc, parts.path or "/postgres", add_ssl(parts.query), parts.fragment))
+                  else:
+                      uri = urlunsplit((parts.scheme, parts.netloc, parts.path or "/postgres", add_ssl(parts.query), parts.fragment))
+              elif "=" in source:
+                  from psycopg.conninfo import conninfo_to_dict, make_conninfo
+                  params = conninfo_to_dict(source)
+                  host = params.get("host", "")
+                  validate_host(host)
+                  if not params.get("password"):
+                      if not password:
+                          raise SystemExit("DATABASE_PASSWORD is required for the session-pooler connection.")
+                      params["password"] = password
+                  params.setdefault("sslmode", "require")
+                  uri = make_conninfo(**params)
+              else:
+                  if not password:
+                      raise SystemExit("DATABASE_PASSWORD is required when DATABASE_SESSION_POOLER contains only a host.")
+                  parts = urlsplit("//" + source)
+                  if not parts.hostname:
+                      raise SystemExit("DATABASE_SESSION_POOLER must be a PostgreSQL URI or Supabase pooler host.")
+                  validate_host(parts.hostname)
+                  username = f"postgres.{project_ref}"
+                  netloc = f"{quote(username, safe='')}:{quote(password, safe='')}@{parts.hostname}"
+                  if parts.port:
+                      netloc += f":{parts.port}"
+                  uri = urlunsplit(("postgresql", netloc, parts.path or "/postgres", "sslmode=require", ""))
+
+          parts = urlsplit(uri)
+          if not parts.hostname:
+              raise SystemExit("Database connection URI has no host.")
+          validate_host(parts.hostname)
+          print(f"::add-mask::{uri}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              env_file.write(f"DATABASE_URL={uri}\n")
+          PY
+
+      - name: Run amoCRM collector
+        env:
+          AMOCRM_BASE_URL: ${{ inputs.amocrm_base_url }}
+          AMOCRM_ACCESS_TOKEN: ${{ secrets.AMOCRM_ACCESS_TOKEN }}
+          DB_SCHEMA: amocrm_raw
+          AMOCRM_REQUESTS_PER_SECOND: "6"
+          AMOCRM_MAX_CONCURRENCY: "6"
+          HTTP_TIMEOUT_SECONDS: "60"
+        run: python -m amocrm_collector --mode "${{ inputs.mode }}"
