@@ -1,0 +1,80 @@
+name: Collect OnlinePBX source data
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: "Начало периода включительно, YYYY-MM-DD по времени Самары"
+        required: true
+        type: string
+      end_date:
+        description: "Конец периода включительно, YYYY-MM-DD; пусто означает сейчас"
+        required: false
+        type: string
+      mode:
+        description: "Полная загрузка или продолжение от checkpoint"
+        required: true
+        default: full
+        type: choice
+        options:
+          - full
+          - incremental
+      run_tests:
+        description: "Выполнить offline-тесты перед сбором"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avenue-audit-onlinepbx-collector
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Check out project
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install collector
+        run: python -m pip install -e .
+
+      - name: Run offline tests
+        if: ${{ inputs.run_tests }}
+        run: python -m unittest discover -s onlinepbx_collector/tests -v
+
+      - name: Run OnlinePBX collection
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ONLINEPBX_DOMAIN: ${{ secrets.ONLINEPBX_DOMAIN }}
+          ONLINEPBX_KEY: ${{ secrets.ONLINEPBX_KEY || secrets.ONLINEPBX_AUTH_KEY }}
+          ONLINEPBX_START_DATE: ${{ inputs.start_date }}
+          ONLINEPBX_HTTP_TIMEOUT_SECONDS: "120"
+          ONLINEPBX_HTTP_RETRIES: "4"
+          ONLINEPBX_MAX_CONCURRENCY: "2"
+          COLLECTOR_MODE: ${{ inputs.mode }}
+          COLLECTOR_START_DATE: ${{ inputs.start_date }}
+          COLLECTOR_END_DATE: ${{ inputs.end_date }}
+        run: |
+          python - <<'PY'
+          import asyncio
+          import os
+          from onlinepbx_collector.app import run
+
+          result = asyncio.run(run(
+              os.environ["COLLECTOR_MODE"],
+              os.environ.get("COLLECTOR_START_DATE") or None,
+              os.environ.get("COLLECTOR_END_DATE") or None,
+          ))
+          print("OnlinePBX collection:", result)
+          PY
+
