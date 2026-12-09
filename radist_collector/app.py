@@ -153,7 +153,8 @@ def main() -> None:
     database_url = (os.getenv("DATABASE_URL") or os.getenv("DATABASE_SESSION_POOLER") or "").strip()
     if not api_key or not company_id or not database_url:
         raise SystemExit("Set RADIST_API_KEY, RADIST_COMPANY_ID, and DATABASE_URL or DATABASE_SESSION_POOLER")
-    client = RadistClient(api_key, company_id, os.getenv("RADIST_API_BASE_URL", "https://api.radist.online/v2/"))
+    base_url = os.getenv("RADIST_API_BASE_URL", "").strip() or "https://api.radist.online/v2/"
+    client = RadistClient(api_key, company_id, base_url)
     store = PostgresStore(database_url)
     try:
         print(collect(client, store, args.mode, args.start_date))
