@@ -90,8 +90,7 @@ async def collect_resource(
     if name == "users":
         params["with"] = "role,group"
     elif name == "contacts":
-        # Deliberately no pipeline filter: the complete contact directory is required.
-        params["with"] = "leads,customers,catalog_elements"
+        # Deliberately no pipeline filter or linked-deal expansion: keep the full directory.
     count = 0
     async for rows in api.pages(path, collection, page_size=page_size, params=params):
         count += store.upsert_page(name, rows)
@@ -129,7 +128,8 @@ async def collect_filtered(
             query_params = dict(params)
             id_filter = "filter[contact_id][]" if query_params.pop("_contact_ids", False) else "filter[entity_id][]"
             query_params[id_filter] = ids[offset : offset + chunk_size]
-            async for rows in api.pages(path, collection, page_size=250, params=query_params):
+            page_size = 100 if collection == "events" else 250
+            async for rows in api.pages(path, collection, page_size=page_size, params=query_params):
                 for row in rows:
                     key = entity_id(row)
                     if key is not None:
@@ -237,7 +237,7 @@ async def collect_all(api: AmoCRMClient, store: PostgresStore, mode: str) -> dic
     task_ids = {value for task in tasks if (value := entity_id(task)) is not None}
 
     for resource in ("events", "leads_notes", "contacts_notes", "companies_notes",
-                     "customers_notes", "tasks_notes", "talks"):
+                     "customers_notes", "talks"):
         count, _ = await collect_filtered(
             api, store, resource, related_queries(resource, relations, task_ids)
         )
