@@ -8,6 +8,8 @@ from .client import RadistClient
 from .mapping import author_values, contact_values, map_author, map_contact, map_message, message_values
 from .storage import PostgresStore
 
+ALLOWED_CHANNELS = frozenset({"max avenue fiziki", "max rassylki", "tg avenue"})
+
 
 def _objects(value: Any) -> list[dict[str, Any]]:
     if isinstance(value, list):
@@ -35,6 +37,22 @@ def _flatten_chats(inbox_rows: list[dict[str, Any]]) -> tuple[dict[str, dict[str
     return chats, contacts
 
 
+def _channel_name(chat: dict[str, Any]) -> str:
+    connection = chat.get("connection") if isinstance(chat.get("connection"), dict) else {}
+    name = connection.get("name") or chat.get("connection_name") or chat.get("channel_name")
+    return " ".join(str(name or "").split()).casefold()
+
+
+def _display_channel_name(chat: dict[str, Any]) -> str | None:
+    connection = chat.get("connection") if isinstance(chat.get("connection"), dict) else {}
+    name = connection.get("name") or chat.get("connection_name") or chat.get("channel_name")
+    return " ".join(str(name).split()) if name else None
+
+
+def _filter_channel_chats(chats: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {chat_id: chat for chat_id, chat in chats.items() if _channel_name(chat) in ALLOWED_CHANNELS}
+
+
 def collect(client: RadistClient, store: PostgresStore, mode: str = "incremental") -> dict[str, Any]:
     if mode not in {"full", "incremental"}:
         raise ValueError("mode must be full or incremental")
@@ -43,14 +61,33 @@ def collect(client: RadistClient, store: PostgresStore, mode: str = "incremental
     details: dict[str, Any] = {"mode": mode}
     try:
         chat_rows = list(client.chats())
-        chats, contacts = _flatten_chats(chat_rows)
+        all_chats, contacts = _flatten_chats(chat_rows)
+        chats = _filter_channel_chats(all_chats)
+        allowed_contact_ids = {
+            str(chat.get("contact_id")) for chat in chats.values() if chat.get("contact_id") is not None
+        }
         for raw_contact in contacts.values():
+            if str(raw_contact.get("id")) not in allowed_contact_ids:
+                continue
+            raw_contact = dict(raw_contact)
+            raw_contact["chats"] = [
+                chat for chat in raw_contact.get("chats", [])
+                if str(chat.get("id")) in chats
+            ]
             mapped = map_contact(raw_contact)
             if mapped["contact"]:
                 store.save(18, "radist_contact", mapped["contact"], raw_contact, contact_values(mapped), run_id)
                 contacts_saved += 1
         for raw_contact in client.contacts():
-            mapped = map_contact(raw_contact, raw_contact.get("chats") if isinstance(raw_contact.get("chats"), list) else None)
+            if str(raw_contact.get("id")) not in allowed_contact_ids:
+                continue
+            scoped_chats = [
+                chat for chat in raw_contact.get("chats", [])
+                if isinstance(chat, dict) and str(chat.get("id")) in chats
+            ] if isinstance(raw_contact.get("chats"), list) else []
+            raw_contact = dict(raw_contact)
+            raw_contact["chats"] = scoped_chats
+            mapped = map_contact(raw_contact, scoped_chats)
             if mapped["contact"]:
                 store.save(18, "radist_contact", mapped["contact"], raw_contact, contact_values(mapped), run_id)
                 contacts_saved += 1
@@ -73,6 +110,8 @@ def collect(client: RadistClient, store: PostgresStore, mode: str = "incremental
                     authors_saved += 1
         details.update({
             "chat_count": len(chats), "contact_count": contacts_saved,
+            "channel_filter": sorted({name for chat in chats.values() if (name := _display_channel_name(chat))}),
+            "channel_filter_allowed": ["MAX Avenue Fiziki", "MAX Rassylki", "TG Avenue"],
             "message_count_seen": seen, "message_count_saved": saved, "author_count": authors_saved,
             "pagination": "Radist until pagination per chat; cursor pagination for contacts/inbox",
             "coverage_note": "Radist recommends webhooks for real-time delivery; incremental REST uses overlap polling.",
