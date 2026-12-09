@@ -62,8 +62,16 @@ class AmoCRMClient:
         # Retry only transient limits/server failures. 401/403 are surfaced immediately.
         for attempt in range(6):
             await self.gate.wait()
-            async with self.semaphore:
-                response = await self.client.get(url, params=params)
+            try:
+                async with self.semaphore:
+                    response = await self.client.get(url, params=params)
+            except httpx.TransportError as exc:
+                if attempt == 5:
+                    raise AmoCRMError(
+                        f"amoCRM transport error after retries: {type(exc).__name__}: {exc}"
+                    ) from exc
+                await asyncio.sleep(min(2**attempt, 30) + random.random() * 0.25)
+                continue
             if response.status_code == 204:
                 return {"_embedded": {}}
             if response.status_code == 429 or response.status_code >= 500:
