@@ -68,10 +68,9 @@ def map_call(call: dict[str, Any]) -> dict[str, Any]:
 
     event_types = [str(event["type"]) for event in events if event.get("type") not in (None, "")]
     event_ids = [
-        str(event[key])
+        str(event["uuid"])
         for event in events
-        for key in ("event_id", "id")
-        if event.get(key) not in (None, "")
+        if event.get("uuid") not in (None, "")
     ]
     internal_numbers = [str(event["number"]) for event in events if event.get("number") not in (None, "")]
     arrivals = [
