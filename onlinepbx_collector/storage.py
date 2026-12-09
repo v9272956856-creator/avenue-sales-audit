@@ -81,15 +81,16 @@ class PostgresStore:
 
         with self.conn.transaction():
             if quarantined:
-                self.conn.executemany(
-                    """INSERT INTO ingestion_quarantine
-                       (source_name,stream_name,reason,raw_payload,external_record_id,ingestion_run_id)
-                       VALUES (%s,%s,%s,%s,%s,%s)""",
-                    [
-                        (SOURCE_NAME, STREAM_NAME, "missing_uuid", Jsonb(call), None, run_id)
-                        for call in quarantined
-                    ],
-                )
+                with self.conn.cursor() as cursor:
+                    cursor.executemany(
+                        """INSERT INTO ingestion_quarantine
+                           (source_name,stream_name,reason,raw_payload,external_record_id,ingestion_run_id)
+                           VALUES (%s,%s,%s,%s,%s,%s)""",
+                        [
+                            (SOURCE_NAME, STREAM_NAME, "missing_uuid", Jsonb(call), None, run_id)
+                            for call in quarantined
+                        ],
+                    )
 
             record_ids: dict[str, int] = {}
             if valid:
@@ -149,11 +150,12 @@ class PostgresStore:
                 columns = ",".join(["record_id", "section_id", *FIELD_COLUMNS])
                 placeholders = ",".join(["%s"] * (len(FIELD_COLUMNS) + 2))
                 updates = ",".join(f"{column}=EXCLUDED.{column}" for column in FIELD_COLUMNS)
-                self.conn.executemany(
-                    f"""INSERT INTO {TABLE} ({columns}) VALUES ({placeholders})
-                        ON CONFLICT (record_id) DO UPDATE SET {updates}""",
-                    values,
-                )
+                with self.conn.cursor() as cursor:
+                    cursor.executemany(
+                        f"""INSERT INTO {TABLE} ({columns}) VALUES ({placeholders})
+                            ON CONFLICT (record_id) DO UPDATE SET {updates}""",
+                        values,
+                    )
 
             self.conn.execute(
                 """INSERT INTO ingestion_checkpoints(source_name,stream_name,checkpoint_value,updated_at)
