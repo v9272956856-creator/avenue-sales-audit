@@ -124,7 +124,8 @@ async def collect_filtered(
         ids = params.pop("_ids", [])
         for offset in range(0, len(ids), chunk_size):
             query_params = dict(params)
-            query_params["filter[entity_id][]"] = ids[offset : offset + chunk_size]
+            id_filter = "filter[contact_id][]" if query_params.pop("_contact_ids", False) else "filter[entity_id][]"
+            query_params[id_filter] = ids[offset : offset + chunk_size]
             async for rows in api.pages(path, collection, page_size=250, params=query_params):
                 for row in rows:
                     key = entity_id(row)
@@ -166,16 +167,16 @@ def related_queries(
                     {"filter[entity]": entity_type, "_ids": ordered},
                     EVENTS_BATCH_SIZE,
                 ))
-    elif resource == "notes":
-        for entity_type in ("leads", "contacts", "companies", "customers", "tasks"):
-            ids = task_ids or set() if entity_type == "tasks" else relations[entity_type]
-            ordered = sorted(ids)
-            if ordered:
-                queries.append((
-                    f"api/v4/{entity_type}/notes", "notes",
-                    {"_ids": ordered},
-                    RELATED_BATCH_SIZE,
-                ))
+    elif resource.endswith("_notes"):
+        entity_type = resource.removesuffix("_notes")
+        ids = (task_ids or set()) if entity_type == "tasks" else relations[entity_type]
+        ordered = sorted(ids)
+        if ordered:
+            queries.append((
+                f"api/v4/{entity_type}/notes", "notes",
+                {"_ids": ordered},
+                RELATED_BATCH_SIZE,
+            ))
     elif resource == "talks":
         leads = sorted(relations["leads"])
         contacts = sorted(relations["contacts"])
@@ -232,7 +233,8 @@ async def collect_all(api: AmoCRMClient, store: PostgresStore, mode: str) -> dic
     results["tasks"] = task_count
     task_ids = {value for task in tasks if (value := entity_id(task)) is not None}
 
-    for resource in ("events", "notes", "talks"):
+    for resource in ("events", "leads_notes", "contacts_notes", "companies_notes",
+                     "customers_notes", "tasks_notes", "talks"):
         count, _ = await collect_filtered(
             api, store, resource, related_queries(resource, relations, task_ids)
         )
