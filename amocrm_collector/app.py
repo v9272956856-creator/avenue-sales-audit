@@ -14,6 +14,7 @@ from .api import AmoCRMClient
 from .storage import PostgresStore
 
 OVERLAP_SECONDS = 300
+PHYSICAL_PIPELINE_ID = 379278
 
 
 def entity_id(row: dict[str, Any]) -> str | None:
@@ -53,6 +54,8 @@ async def collect_resource(
     state = store.get_state(name) if mode == "incremental" and name != "talks" else None
     store.mark_started(name)
     params: dict[str, Any] = {}
+    if name == "leads":
+        params["filter[pipeline_id]"] = PHYSICAL_PIPELINE_ID
     # Events are immutable, so their cursor is based on created_at; other lists
     # use updated_at where supported. Talks have no documented updated_at filter.
     if mode == "incremental" and name != "talks":
@@ -169,4 +172,3 @@ def main() -> None:
     for key, value in sorted(result.items()):
         print(f"  {key}: {value}")
     print(f"Всего строк: {sum(result.values())}")
-
