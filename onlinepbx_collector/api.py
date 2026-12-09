@@ -77,7 +77,13 @@ class OnlinePBXClient:
                 headers={"x-pbx-authentication": key},
             )
             payload = self._json_object(response)
-            if payload.get("isNotAuth") is True and auth_attempt == 0:
+            authentication_rejected = (
+                payload.get("isNotAuth") is True
+                or payload.get("errorCode") == "API_KEY_CHECK_FAILED"
+            )
+            if authentication_rejected and auth_attempt == 0:
+                # Some history responses report an invalid/expired auth key as
+                # an API_KEY_CHECK_FAILED error instead of isNotAuth.
                 continue
             if str(payload.get("status")) != "1":
                 code = payload.get("errorCode", "unknown")
