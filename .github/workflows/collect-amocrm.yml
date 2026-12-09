@@ -142,7 +142,7 @@ jobs:
         env:
           AMOCRM_BASE_URL: ${{ inputs.amocrm_base_url }}
           AMOCRM_ACCESS_TOKEN: ${{ secrets.AMOCRM_ACCESS_TOKEN }}
-          DB_SCHEMA: amocrm_raw
+          DB_SCHEMA: public
           AMOCRM_REQUESTS_PER_SECOND: "6"
           AMOCRM_MAX_CONCURRENCY: "6"
           HTTP_TIMEOUT_SECONDS: "60"
