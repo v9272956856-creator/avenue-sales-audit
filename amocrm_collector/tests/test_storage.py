@@ -41,9 +41,9 @@ class FailingConnection:
 
 class StorageTests(unittest.TestCase):
     def test_jsonb_safe_preserves_nul_as_reversible_escape(self):
-        value = {"custom_field": "before\\x00after"}
+        value = {"custom_field": "before\x00after"}
 
-        self.assertEqual(_jsonb_safe(value), {"custom_field": r"before\\u0000after"})
+        self.assertEqual(_jsonb_safe(value), {"custom_field": r"before\u0000after"})
 
     def test_finish_run_serializes_details_and_updates_run(self):
         store = object.__new__(PostgresStore)
