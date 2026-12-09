@@ -91,6 +91,7 @@ async def collect_resource(
         params["with"] = "role,group"
     elif name == "contacts":
         # Deliberately no pipeline filter or linked-deal expansion: keep the full directory.
+        pass
     count = 0
     async for rows in api.pages(path, collection, page_size=page_size, params=params):
         count += store.upsert_page(name, rows)
