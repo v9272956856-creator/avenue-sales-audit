@@ -28,12 +28,85 @@ jobs:
       - name: Install project dependencies
         run: python -m pip install .
 
-      - name: Apply migration
+      - name: Prepare database connection
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL || secrets.DATABASE_SESSION_POOLER }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_SESSION_POOLER: ${{ secrets.DATABASE_SESSION_POOLER }}
+          DATABASE_PASSWORD: ${{ secrets.DATABASE_PASSWORD }}
         run: |
-          if [ -z "$DATABASE_URL" ]; then
-            echo "Missing DATABASE_URL or DATABASE_SESSION_POOLER. Add the PostgreSQL connection URI in Settings → Secrets and variables → Actions."
-            exit 1
-          fi
-          python -m db.migrate
+          python - <<'PY'
+          import os
+          from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+
+          project_ref = "jfwxsamzwndvkuevbyjk"
+          password = os.environ.get("DATABASE_PASSWORD", "")
+          uri = os.environ.get("DATABASE_URL", "").strip()
+          source = os.environ.get("DATABASE_SESSION_POOLER", "").strip()
+
+          def validate_host(host):
+              if host != f"db.{project_ref}.supabase.co" and not host.endswith(".pooler.supabase.com"):
+                  raise SystemExit("Database host is not the expected Supabase endpoint; check the connection secret.")
+
+          def add_ssl(query):
+              values = parse_qsl(query, keep_blank_values=True)
+              if not any(key == "sslmode" for key, _ in values):
+                  values.append(("sslmode", "require"))
+              return urlencode(values)
+
+          if not uri:
+              if not source:
+                  raise SystemExit("Add DATABASE_URL or DATABASE_SESSION_POOLER in GitHub Actions secrets.")
+              if "://" in source:
+                  parts = urlsplit(source)
+                  if parts.scheme not in ("postgres", "postgresql") or not parts.hostname:
+                      raise SystemExit("DATABASE_SESSION_POOLER must be a PostgreSQL URI or Supabase pooler host.")
+                  validate_host(parts.hostname)
+                  username = parts.username or f"postgres.{project_ref}"
+                  embedded_password = parts.password
+                  placeholder = "[YOUR-DATABASE-PASSWORD]" in source or "[YOUR-PASSWORD]" in source
+                  if embedded_password is None or placeholder:
+                      if not password:
+                          raise SystemExit("DATABASE_PASSWORD is needed because the connection URI has no database password.")
+                      netloc = f"{quote(username, safe='')}:{quote(password, safe='')}@{parts.hostname}"
+                      if parts.port:
+                          netloc += f":{parts.port}"
+                      uri = urlunsplit(("postgresql", netloc, parts.path or "/postgres", add_ssl(parts.query), parts.fragment))
+                  else:
+                      uri = urlunsplit((parts.scheme, parts.netloc, parts.path or "/postgres", add_ssl(parts.query), parts.fragment))
+              elif "=" in source:
+                  from psycopg.conninfo import conninfo_to_dict, make_conninfo
+                  params = conninfo_to_dict(source)
+                  host = params.get("host", "")
+                  validate_host(host)
+                  if not params.get("password"):
+                      if not password:
+                          raise SystemExit("DATABASE_PASSWORD is required for the session-pooler connection.")
+                      params["password"] = password
+                  params.setdefault("sslmode", "require")
+                  uri = make_conninfo(**params)
+              else:
+                  if not password:
+                      raise SystemExit("DATABASE_PASSWORD is required when DATABASE_SESSION_POOLER contains only a host.")
+                  parts = urlsplit("//" + source)
+                  if not parts.hostname:
+                      raise SystemExit("DATABASE_SESSION_POOLER must be a PostgreSQL URI or Supabase pooler host.")
+                  validate_host(parts.hostname)
+                  username = f"postgres.{project_ref}"
+                  netloc = f"{quote(username, safe='')}:{quote(password, safe='')}@{parts.hostname}"
+                  if parts.port:
+                      netloc += f":{parts.port}"
+                  uri = urlunsplit(("postgresql", netloc, parts.path or "/postgres", "sslmode=require", ""))
+
+          if "://" in uri:
+              parts = urlsplit(uri)
+              if not parts.hostname:
+                  raise SystemExit("Database connection URI has no host.")
+              validate_host(parts.hostname)
+
+          print(f"::add-mask::{uri}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              env_file.write(f"DATABASE_URL={uri}\n")
+          PY
+
+      - name: Apply migration
+        run: python -m db.migrate
