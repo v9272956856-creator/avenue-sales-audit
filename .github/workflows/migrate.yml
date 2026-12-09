@@ -30,10 +30,10 @@ jobs:
 
       - name: Apply migration
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL || secrets.DATABASE_SESSION_POOLER }}
         run: |
           if [ -z "$DATABASE_URL" ]; then
-            echo "DATABASE_URL is missing. Add it in Settings → Secrets and variables → Actions."
+            echo "Missing DATABASE_URL or DATABASE_SESSION_POOLER. Add the PostgreSQL connection URI in Settings → Secrets and variables → Actions."
             exit 1
           fi
           python -m db.migrate
