@@ -46,7 +46,10 @@ class PostgresStore:
         import psycopg
 
         psycopg_url = database_url.replace("postgresql+psycopg://", "postgresql://", 1)
-        self.conn = psycopg.connect(psycopg_url, autocommit=False)
+        # Keep standalone reads (such as get_checkpoint) from opening an
+        # implicit transaction around all later per-window transaction blocks.
+        # Each explicit transaction below then commits independently.
+        self.conn = psycopg.connect(psycopg_url, autocommit=True)
 
     def close(self) -> None:
         self.conn.close()
