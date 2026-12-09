@@ -90,4 +90,9 @@ python -m pip install -e . && python -m onlinepbx_collector --mode full --from 2
 
 Для повторной синхронизации используйте `python -m onlinepbx_collector --mode incremental`. GitHub Actions workflow `Collect OnlinePBX source data` позволяет запускать полный или инкрементальный сбор вручную.
 
+
+## Сборщик Radist.Online
+
+Реализация API v2 находится в `radist_collector/README_RU.md`. Полный режим получает список чатов/контактов и выгружает историю сообщений каждого чата; incremental режим останавливается на последнем ранее сохранённом сообщении. Исходные ответы и типизированные данные сохраняются в разделы 17–19. Подробности запуска и нужные GitHub Secrets — в инструкции сборщика. Workflow: **Actions → Collect Radist source data → Run workflow**.
+
 Старые системы остаются вне контура этого проекта.
