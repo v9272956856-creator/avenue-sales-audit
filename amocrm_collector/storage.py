@@ -10,7 +10,7 @@ SAFE_SCHEMA = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 def _jsonb_safe(value: Any) -> Any:
     """Escape NUL as a reversible visible sequence; PostgreSQL text/jsonb rejects NUL."""
     if isinstance(value, str):
-        return value.replace("\\x00", r"\\u0000")
+        return value.replace("\x00", r"\u0000")
     if isinstance(value, list):
         return [_jsonb_safe(item) for item in value]
     if isinstance(value, dict):
