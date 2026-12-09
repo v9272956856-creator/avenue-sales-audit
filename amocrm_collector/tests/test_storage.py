@@ -17,6 +17,28 @@ class FakeConnection:
         self.committed += 1
 
 
+class FailingCursor:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def executemany(self, *_args):
+        raise ValueError("constraint violation")
+
+
+class FailingConnection:
+    def __init__(self):
+        self.rolled_back = False
+
+    def cursor(self):
+        return FailingCursor()
+
+    def rollback(self):
+        self.rolled_back = True
+
+
 class StorageTests(unittest.TestCase):
     def test_finish_run_serializes_details_and_updates_run(self):
         store = object.__new__(PostgresStore)
@@ -30,6 +52,16 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(store.conn.params[-1], 7)
         self.assertEqual(store.conn.params[2].obj, {"effective_mode": "full"})
         self.assertEqual(store.conn.committed, 1)
+
+    def test_upsert_rolls_back_and_preserves_original_database_error(self):
+        store = object.__new__(PostgresStore)
+        store.schema = "public"
+        store.conn = FailingConnection()
+
+        with self.assertRaisesRegex(RuntimeError, "constraint violation"):
+            store.upsert_page("contacts", [{"id": 1}])
+
+        self.assertTrue(store.conn.rolled_back)
 
 
 if __name__ == "__main__":
