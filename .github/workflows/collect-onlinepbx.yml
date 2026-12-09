@@ -54,7 +54,7 @@ jobs:
 
       - name: Run OnlinePBX collection
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL || secrets.DATABASE_SESSION_POOLER }}
           ONLINEPBX_DOMAIN: ${{ secrets.ONLINEPBX_DOMAIN }}
           ONLINEPBX_KEY: ${{ secrets.ONLINEPBX_KEY || secrets.ONLINEPBX_AUTH_KEY }}
           ONLINEPBX_START_DATE: ${{ inputs.start_date }}
