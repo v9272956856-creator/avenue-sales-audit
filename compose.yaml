@@ -1,0 +1,45 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-avenue_audit}
+      POSTGRES_USER: ${POSTGRES_USER:-avenue_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_locally}
+    ports:
+      - "5433:5432"
+    volumes:
+      - avenue_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    command: sh -c "python -m db.migrate && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://avenue_app:change_me_locally@db:5432/avenue_audit}
+      REPORT_TIMEZONE: ${REPORT_TIMEZONE:-Europe/Samara}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./app:/code/app
+    depends_on:
+      db:
+        condition: service_healthy
+
+  dashboard:
+    build: .
+    command: streamlit run dashboard/Home.py --server.address=0.0.0.0 --server.port=8501
+    environment:
+      API_BASE_URL: ${API_BASE_URL:-http://api:8000}
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./dashboard:/code/dashboard
+    depends_on:
+      - api
+
+volumes:
+  avenue_pgdata:
