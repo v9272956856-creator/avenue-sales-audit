@@ -60,7 +60,7 @@ jobs:
           ONLINEPBX_START_DATE: ${{ inputs.start_date }}
           ONLINEPBX_HTTP_TIMEOUT_SECONDS: "120"
           ONLINEPBX_HTTP_RETRIES: "4"
-          ONLINEPBX_MAX_CONCURRENCY: "2"
+          ONLINEPBX_MAX_CONCURRENCY: "1"
           COLLECTOR_MODE: ${{ inputs.mode }}
           COLLECTOR_START_DATE: ${{ inputs.start_date }}
           COLLECTOR_END_DATE: ${{ inputs.end_date }}
