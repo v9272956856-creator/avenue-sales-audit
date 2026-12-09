@@ -121,6 +121,8 @@ class PostgresStore:
         self.conn.commit()
 
     def finish_run(self, run_id: int, status: str, records_seen: int, details: dict[str, Any]) -> None:
+        from psycopg.types.json import Jsonb
+
         self.conn.execute(
             f'UPDATE "{self.schema}".sync_runs SET finished_at=now(),status=%s,records_seen=%s,details=%s WHERE id=%s',
             (status, records_seen, Jsonb(details), run_id),
