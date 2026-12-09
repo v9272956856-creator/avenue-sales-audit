@@ -103,5 +103,30 @@ class APITests(unittest.TestCase):
         self.assertIn("contacts", result["_embedded"])
 
 
+    def test_retries_transient_server_disconnect(self):
+        attempts = []
+
+        def handler(request):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise httpx.RemoteProtocolError("server disconnected", request=request)
+            return httpx.Response(200, json={"_embedded": {"contacts": []}})
+
+        async def run_case():
+            api = AmoCRMClient(
+                "https://example.amocrm.ru",
+                "token",
+                requests_per_second=1000,
+                transport=httpx.MockTransport(handler),
+            )
+            result = await api.get("api/v4/contacts")
+            await api.close()
+            return result
+
+        result = asyncio.run(run_case())
+        self.assertEqual(len(attempts), 2)
+        self.assertIn("contacts", result["_embedded"])
+
+
 if __name__ == "__main__":
     unittest.main()
