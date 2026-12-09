@@ -58,7 +58,7 @@ class PhysicalPipelineFilterTests(unittest.TestCase):
 
         asyncio.run(collect_filtered(api, store, "events", queries))
         self.assertEqual([call[2] for call in api.calls], [100, 100])
-        self.assertEqual([len(call[3]["filter[entity][]"]) for call in api.calls], [10, 1])
+        self.assertEqual([len(call[3]["filter[entity_id][]"]) for call in api.calls], [10, 1])
 
     def test_contact_directory_remains_unfiltered(self):
         contact_resources = [r for r in resources(250) if r[0] == "contacts"]
