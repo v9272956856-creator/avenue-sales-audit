@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from datetime import date, datetime
 from typing import Any, Iterator
 from urllib.parse import urljoin
 
@@ -84,7 +85,8 @@ class RadistClient:
     def contacts(self) -> Iterator[dict[str, Any]]:
         yield from self._cursor_pages("contacts/", "contacts", heavy=True)
 
-    def messages(self, chat_id: str | int) -> Iterator[dict[str, Any]]:
+    def messages(self, chat_id: str | int, start_date: str | date | None = None) -> Iterator[dict[str, Any]]:
+        lower_bound = date.fromisoformat(start_date) if isinstance(start_date, str) else start_date
         until = None
         seen: set[str] = set()
         while True:
@@ -95,7 +97,21 @@ class RadistClient:
             batch = self._data(payload, "messages")
             if not batch:
                 break
-            yield from batch
+            older_than_start = False
+            for message in batch:
+                created_at = message.get("created_at")
+                if lower_bound is not None and created_at:
+                    try:
+                        parsed = datetime.fromisoformat(str(created_at).replace("Z", "+00:00"))
+                        message_day = parsed.date()
+                    except ValueError:
+                        message_day = None
+                    if message_day is not None and message_day < lower_bound:
+                        older_than_start = True
+                        break
+                yield message
+            if older_than_start:
+                break
             # API docs specify newest-to-oldest and `until` pagination. The oldest
             # item ID/timestamp is passed as the exclusive next-page boundary.
             oldest = batch[-1]
