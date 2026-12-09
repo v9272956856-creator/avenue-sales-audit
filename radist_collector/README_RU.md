@@ -6,7 +6,7 @@ Read-only сборщик для разделов 17–19 реестра: соо�
 
 1. Список чатов с контактами: `GET /companies/{company_id}/messaging/chats/with_contacts/`, все страницы по `cursor`.
 2. Полный список контактов: `GET /companies/{company_id}/contacts/`, все страницы по `cursor`.
-3. История каждого чата: `GET /companies/{company_id}/messaging/messages/?chat_id=...`, от новых к старым, страницы через `until`.
+3. История каждого разрешённого чата: `GET /companies/{company_id}/messaging/messages/?chat_id=...`, от новых к старым, страницы через `until`. Сбор останавливается на дате начала включительно, так как Radist отдаёт сообщения от новых к старым.
 4. Первый запуск `--mode full` проходит историю целиком. Повторные `--mode incremental` используют обратный порядок Radist и останавливаются на первом уже сохранённом сообщении чата.
 5. Лимиты API соблюдаются: до 5 обычных запросов/с и 1 тяжёлого запроса/с; при 429/5xx применяется ограниченный exponential backoff.
 
@@ -14,17 +14,19 @@ Read-only сборщик для разделов 17–19 реестра: соо�
 
 В таблицу попадают чаты только каналов `MAX Avenue Fiziki`, `MAX Rassylki` и `TG Avenue` (сравнение названий без учёта регистра и лишних пробелов). Сообщения собираются только из этих чатов; контакты — только связанные с ними, авторы — только из их сообщений. Остальные каналы компании исключаются.
 
+Полный исторический сбор с 1 января 2024 года: `python -m radist_collector --mode full --start-date 2024-01-01`. Дата начала включается. Поле `created_at`, отсутствующее или нераспознаваемое в источнике, сохраняется и отдельно учитывается в `messages_without_timestamp`.
+
 Для получения сообщений в реальном времени Radist рекомендует подписку на webhooks `messages.create` и `messages.delivery.*`; REST-сверка нужна для первоначального архива и восстановления пропусков. Этот пакет пока реализует REST-получение, workflow не создаёт и не меняет подписки Radist.
 
 ## Секреты
 
-GitHub Actions secrets: `DATABASE_URL`, `RADIST_API_KEY`, `RADIST_COMPANY_ID`. API-ключ должен иметь scope `messaging`. Опционально задаётся `RADIST_API_BASE_URL`.
+GitHub Actions secrets: `RADIST_API_KEY`, `RADIST_COMPANY_ID` и `DATABASE_URL` либо `DATABASE_SESSION_POOLER`. API-ключ должен иметь scope `messaging`. Опционально задаётся `RADIST_API_BASE_URL`.
 
 ## Запуск
 
 ```bash
-python -m radist_collector --mode full
-python -m radist_collector --mode incremental
+python -m radist_collector --mode full --start-date 2024-01-01
+python -m radist_collector --mode incremental --start-date 2024-01-01
 ```
 
 Локальные проверки:
