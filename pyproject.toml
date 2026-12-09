@@ -20,4 +20,4 @@ dependencies = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["app*", "db*", "onlinepbx_collector*"]
+include = ["app*", "db*", "onlinepbx_collector*", "radist_collector*"]
