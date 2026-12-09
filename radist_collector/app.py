@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+from datetime import date, datetime
 from typing import Any
 
 from .client import RadistClient
@@ -53,12 +54,21 @@ def _filter_channel_chats(chats: dict[str, dict[str, Any]]) -> dict[str, dict[st
     return {chat_id: chat for chat_id, chat in chats.items() if _channel_name(chat) in ALLOWED_CHANNELS}
 
 
-def collect(client: RadistClient, store: PostgresStore, mode: str = "incremental") -> dict[str, Any]:
+def collect(
+    client: RadistClient,
+    store: PostgresStore,
+    mode: str = "incremental",
+    start_date: str = "2024-01-01",
+) -> dict[str, Any]:
     if mode not in {"full", "incremental"}:
         raise ValueError("mode must be full or incremental")
+    try:
+        lower_bound = date.fromisoformat(start_date)
+    except ValueError as exc:
+        raise ValueError("start_date must use YYYY-MM-DD") from exc
     run_id = store.start_run()
-    seen = saved = contacts_saved = authors_saved = 0
-    details: dict[str, Any] = {"mode": mode}
+    seen = saved = contacts_saved = authors_saved = missing_date = 0
+    details: dict[str, Any] = {"mode": mode, "start_date": lower_bound.isoformat()}
     try:
         chat_rows = list(client.chats())
         all_chats, contacts = _flatten_chats(chat_rows)
@@ -93,11 +103,20 @@ def collect(client: RadistClient, store: PostgresStore, mode: str = "incremental
                 contacts_saved += 1
         for chat in chats.values():
             chat_id = str(chat["id"])
-            for message in client.messages(chat_id):
+            for message in client.messages(chat_id, start_date=lower_bound):
                 message_id = str(message.get("message_id") or message.get("id") or "")
                 if not message_id:
                     continue
                 seen += 1
+                created_at = message.get("created_at")
+                try:
+                    message_day = datetime.fromisoformat(str(created_at).replace("Z", "+00:00")).date() if created_at else None
+                except ValueError:
+                    message_day = None
+                if message_day is None:
+                    missing_date += 1
+                elif message_day < lower_bound:
+                    continue
                 if mode == "incremental" and store.has_message(message_id):
                     break
                 mapped = map_message(message, chat)
@@ -112,6 +131,7 @@ def collect(client: RadistClient, store: PostgresStore, mode: str = "incremental
             "chat_count": len(chats), "contact_count": contacts_saved,
             "channel_filter": sorted({name for chat in chats.values() if (name := _display_channel_name(chat))}),
             "channel_filter_allowed": ["MAX Avenue Fiziki", "MAX Rassylki", "TG Avenue"],
+            "messages_without_timestamp": missing_date,
             "message_count_seen": seen, "message_count_saved": saved, "author_count": authors_saved,
             "pagination": "Radist until pagination per chat; cursor pagination for contacts/inbox",
             "coverage_note": "Radist recommends webhooks for real-time delivery; incremental REST uses overlap polling.",
@@ -126,16 +146,17 @@ def collect(client: RadistClient, store: PostgresStore, mode: str = "incremental
 def main() -> None:
     parser = argparse.ArgumentParser(description="Collect Radist.Online API v2 data")
     parser.add_argument("--mode", choices=("full", "incremental"), default="incremental")
+    parser.add_argument("--start-date", default="2024-01-01", help="Include messages on or after YYYY-MM-DD")
     args = parser.parse_args()
     api_key = os.getenv("RADIST_API_KEY", "").strip()
     company_id = os.getenv("RADIST_COMPANY_ID", "").strip()
-    database_url = os.getenv("DATABASE_URL", "").strip()
+    database_url = (os.getenv("DATABASE_URL") or os.getenv("DATABASE_SESSION_POOLER") or "").strip()
     if not api_key or not company_id or not database_url:
-        raise SystemExit("Set RADIST_API_KEY, RADIST_COMPANY_ID, and DATABASE_URL")
+        raise SystemExit("Set RADIST_API_KEY, RADIST_COMPANY_ID, and DATABASE_URL or DATABASE_SESSION_POOLER")
     client = RadistClient(api_key, company_id, os.getenv("RADIST_API_BASE_URL", "https://api.radist.online/v2/"))
     store = PostgresStore(database_url)
     try:
-        print(collect(client, store, args.mode))
+        print(collect(client, store, args.mode, args.start_date))
     finally:
         client.close()
         store.close()
