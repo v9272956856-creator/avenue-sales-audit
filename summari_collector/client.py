@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Iterator
-from urllib.parse import urlencode, urljoin, urlparse
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -196,6 +196,17 @@ class SummariClient:
             refs.append(CallRef(call_id=call_id, url=absolute, list_call_at=list_date))
         return refs, response.text
 
+    @staticmethod
+    def _max_linked_page(html: str) -> int | None:
+        soup = BeautifulSoup(html, "html.parser")
+        pages: list[int] = []
+        for anchor in soup.select("a[href]"):
+            values = parse_qs(urlparse(str(anchor.get("href") or "")).query).get("p", [])
+            for value in values:
+                if value.isdigit():
+                    pages.append(int(value))
+        return max(pages) if pages else None
+
     def iter_calls(self, *, start_at: datetime | None = None, known_call: Callable[[str], bool] | None = None, max_pages: int = 1000) -> Iterator[CallRef]:
         if not self._authenticated:
             raise SummariHTTPError("Call authenticate() before reading Summari pages.")
@@ -206,6 +217,9 @@ class SummariClient:
                 return
             new_refs = [ref for ref in refs if ref.call_id not in seen_call_ids]
             if page > 0 and not new_refs:
+                last_linked_page = self._max_linked_page(_html)
+                if last_linked_page is not None and page > last_linked_page:
+                    return
                 soup = BeautifulSoup(_html, "html.parser")
                 pagination_links: list[str] = []
                 for anchor in soup.select("a[href]"):
