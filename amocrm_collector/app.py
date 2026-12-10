@@ -11,7 +11,7 @@ from typing import Any, Iterable
 from dotenv import load_dotenv
 
 from .api import AmoCRMClient
-from .storage import PostgresStore
+from .storage import ACTIVITY_START_EPOCH, PostgresStore
 
 OVERLAP_SECONDS = 300
 PHYSICAL_PIPELINE_ID = 379278
@@ -143,10 +143,18 @@ async def collect_filtered(
     return count, rows
 
 
+def _activity_since(store: PostgresStore, stream: str) -> int:
+    state = store.get_state(stream)
+    if state and state[1] and state[0] is not None:
+        return max(ACTIVITY_START_EPOCH, state[0] - OVERLAP_SECONDS)
+    return ACTIVITY_START_EPOCH
+
+
 def related_queries(
     resource: str,
     relations: dict[str, set[str]],
     task_ids: set[str] | None = None,
+    activity_since: int = ACTIVITY_START_EPOCH,
 ) -> list[tuple[str, str, dict[str, Any], int]]:
     queries: list[tuple[str, str, dict[str, Any], int]] = []
     if resource == "tasks":
@@ -155,7 +163,7 @@ def related_queries(
             if ids:
                 queries.append((
                     "api/v4/tasks", "tasks",
-                    {"filter[entity_type]": entity_type, "_ids": ids},
+                    {"filter[entity_type]": entity_type, "filter[updated_at][from]": activity_since, "_ids": ids},
                     RELATED_BATCH_SIZE,
                 ))
     elif resource == "events":
@@ -168,7 +176,7 @@ def related_queries(
             if ordered:
                 queries.append((
                     "api/v4/events", "events",
-                    {"filter[entity]": entity_type, "_ids": ordered},
+                    {"filter[entity]": entity_type, "filter[created_at][from]": activity_since, "_ids": ordered},
                     EVENTS_BATCH_SIZE,
                 ))
     elif resource.endswith("_notes"):
@@ -178,7 +186,7 @@ def related_queries(
         if ordered:
             queries.append((
                 f"api/v4/{entity_type}/notes", "notes",
-                {"_ids": ordered},
+                {"filter[updated_at][from]": activity_since, "_ids": ordered},
                 RELATED_BATCH_SIZE,
             ))
     elif resource == "talks":
