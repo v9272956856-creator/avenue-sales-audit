@@ -1,4 +1,7 @@
 import unittest
+from unittest.mock import patch
+
+import psycopg
 
 from amocrm_collector.storage import PostgresStore, _jsonb_safe
 
@@ -39,6 +42,32 @@ class FailingConnection:
         self.rolled_back = True
 
 
+class LostConnection:
+    closed = False
+
+    def execute(self, *_args):
+        raise psycopg.OperationalError("connection is lost")
+
+    def rollback(self):
+        pass
+
+    def close(self):
+        pass
+
+
+class ReconnectedConnection:
+    closed = False
+
+    def __init__(self):
+        self.committed = 0
+
+    def execute(self, statement, *_args):
+        self.statement = statement
+
+    def commit(self):
+        self.committed += 1
+
+
 class StorageTests(unittest.TestCase):
     def test_jsonb_safe_preserves_nul_as_reversible_escape(self):
         value = {"custom_field": "before\x00after"}
@@ -67,6 +96,19 @@ class StorageTests(unittest.TestCase):
             store.upsert_page("contacts", [{"id": 1}])
 
         self.assertTrue(store.conn.rolled_back)
+
+    def test_heartbeat_reconnects_after_lost_database_socket(self):
+        store = object.__new__(PostgresStore)
+        store.database_url = "postgresql://test"
+        store.conn = LostConnection()
+        replacement = ReconnectedConnection()
+
+        with patch("psycopg.connect", return_value=replacement) as connect:
+            store.heartbeat()
+
+        connect.assert_called_once_with("postgresql://test", autocommit=False)
+        self.assertIs(store.conn, replacement)
+        self.assertEqual(replacement.committed, 0)
 
 
 if __name__ == "__main__":
