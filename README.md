@@ -51,7 +51,7 @@ docker compose up --build
 2. В **новом Supabase-проекте** скопируйте строку подключения PostgreSQL через **Connect**. Для GitHub Actions используйте Session pooler и добавьте SSL-параметр `sslmode=require`, если его нет.
 3. В новом GitHub-репозитории откройте **Settings → Secrets and variables → Actions → New repository secret**. Имя секрета — `DATABASE_URL`, значение — скопированная строка подключения. Не добавляйте её в файлы проекта.
 4. Откройте **Actions → Apply database migrations → Run workflow** и запустите workflow из `main`.
-5. В журнале шага **Apply migration** проверьте результат `Applied migration 001_initial_schema`. Повторный запуск безопасно сообщит `Migration 001_initial_schema is already applied`.
+5. В журнале шага **Apply migration** проверьте применённые версии. Мигратор пропускает уже применённые миграции и выполняет новые, включая `002_summari_http_transport_metadata`.
 
 Этот workflow применяет схему только к базе, указанной в секрете нового репозитория. Перед запуском сверьте, что `DATABASE_URL` принадлежит отдельному Supabase-проекту нового приложения.
 
