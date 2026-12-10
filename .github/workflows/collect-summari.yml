@@ -32,6 +32,8 @@ jobs:
           python-version: "3.12"
       - name: Install project
         run: python -m pip install -e .
+      - name: Run Summari unit tests
+        run: python -m unittest discover -s summari_collector/tests -v
       - name: Run Summari collector
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL || secrets.DATABASE_SESSION_POOLER }}
