@@ -43,7 +43,7 @@ class PostgresStore:
             ]
         return self._registry[section_id]
 
-    def save(self, section_id: int, record_kind: str, external_id: str, raw: dict[str, Any], values: dict[str, Any], run_id: int) -> None:
+    def save(self, section_id: int, record_kind: str, external_id: str, raw: dict[str, Any], values: dict[str, Any], run_id: int, timezone_resolution: str = "unknown") -> None:
         registry = self.load_registry(section_id)
         identity = next((f for f in registry if f["identity"]), None)
         if identity is None:
@@ -53,13 +53,13 @@ class PostgresStore:
                 """INSERT INTO source_records
                    (section_id,record_kind,record_key,identity_origin,external_record_id,
                     key_registry_id,update_policy,raw_payload,source_timezone,timezone_resolution,ingestion_run_id)
-                   VALUES (%s,%s,%s,'source',%s,%s,'A1',%s,'UTC','source_iso8601',%s)
+                   VALUES (%s,%s,%s,'source',%s,%s,'A1',%s,'UTC',%s,%s)
                    ON CONFLICT (section_id,record_kind,record_key) WHERE analysis_run_id IS NULL
                    DO UPDATE SET raw_payload=EXCLUDED.raw_payload,ingestion_run_id=EXCLUDED.ingestion_run_id,
                                  ingested_at=now()
                    WHERE source_records.raw_payload IS DISTINCT FROM EXCLUDED.raw_payload
                    RETURNING record_id""",
-                (section_id, record_kind, external_id, external_id, identity["registry_id"], Jsonb(raw), run_id),
+                (section_id, record_kind, external_id, external_id, identity["registry_id"], Jsonb(raw), timezone_resolution, run_id),
             ).fetchone()
             if row:
                 record_id = int(row[0])
