@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -70,6 +71,20 @@ def _flatten_chats(inbox_rows: list[dict[str, Any]]) -> tuple[dict[str, dict[str
     return chats, contacts
 
 
+MESSAGE_FETCH_WORKERS = 4
+CHAT_CHECKPOINT_INTERVAL = 50
+
+
+def _fetch_chat_messages(
+    client: RadistClient,
+    chat_id: str,
+    start_date: date,
+    until: str | None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Fetch one chat in a worker; all database writes remain on the main thread."""
+    return chat_id, list(client.messages(chat_id, start_date=start_date, until=until))
+
+
 def collect(
     client: RadistClient,
     store: PostgresStore,
@@ -85,6 +100,8 @@ def collect(
     run_id = store.start_run()
     seen = saved = contacts_saved = authors_saved = missing_date = 0
     details: dict[str, Any] = {"mode": mode, "start_date": lower_bound.isoformat()}
+    checkpoint_enabled = mode in {"full", "resume"}
+    completed_chat_ids: set[str] = set()
     try:
         sources = list(client.chat_sources())
         allowed_sources = {
@@ -171,12 +188,23 @@ def collect(
                 if mapped["contact"]:
                     store.save(18, "radist_contact", mapped["contact"], raw_contact, contact_values(mapped), run_id)
                     contacts_saved += 1
-        for chat in chats.values():
-            chat_id = str(chat["id"])
-            until = None
+        if checkpoint_enabled:
             if mode == "resume":
-                until = _resume_boundary(store.oldest_message_until(chat_id, lower_bound))
-            for message in client.messages(chat_id, start_date=lower_bound, until=until):
+                completed_chat_ids = store.load_resume_chat_checkpoint(lower_bound)
+            store.save_resume_chat_checkpoint(lower_bound, completed_chat_ids)
+        boundaries = store.message_boundaries(lower_bound) if mode == "resume" else {}
+        details.update({
+            "resume_checkpoint_restored_chat_count": len(completed_chat_ids),
+            "resume_boundary_lookup": "one grouped SQL query" if mode == "resume" else None,
+            "message_fetch_workers": MESSAGE_FETCH_WORKERS if mode in {"full", "resume"} else 1,
+            "message_request_rate_cap_per_second": 4.0,
+            "heavy_endpoint_rate_cap_per_second": 0.8,
+        })
+
+        def process_messages(chat_id: str, message_rows: Any) -> None:
+            nonlocal seen, saved, authors_saved, missing_date
+            chat = chats[chat_id]
+            for message in message_rows:
                 message_id = str(message.get("message_id") or message.get("id") or "")
                 if not message_id:
                     continue
@@ -204,6 +232,59 @@ def collect(
                     mapped_author = map_author(author)
                     store.save(19, "radist_author", mapped_author["author"], author, author_values(mapped_author), run_id)
                     authors_saved += 1
+
+        checkpoint_dirty = 0
+
+        def chat_completed(chat_id: str) -> None:
+            nonlocal checkpoint_dirty
+            if not checkpoint_enabled:
+                return
+            completed_chat_ids.add(chat_id)
+            checkpoint_dirty += 1
+            if checkpoint_dirty >= CHAT_CHECKPOINT_INTERVAL:
+                store.save_resume_chat_checkpoint(lower_bound, completed_chat_ids)
+                print(
+                    f"Radist progress: chats={len(completed_chat_ids)}/{len(chats)}, "
+                    f"messages_seen={seen}, messages_saved={saved}",
+                    flush=True,
+                )
+                checkpoint_dirty = 0
+
+        if mode == "incremental":
+            for chat_id in chats:
+                process_messages(chat_id, client.messages(chat_id, start_date=lower_bound))
+                print(
+                    f"Radist progress: chats={list(chats).index(chat_id) + 1}/{len(chats)}, "
+                    f"messages_seen={seen}, messages_saved={saved}",
+                    flush=True,
+                )
+        else:
+            pending_chat_ids = [chat_id for chat_id in chats if chat_id not in completed_chat_ids]
+            chat_iterator = iter(pending_chat_ids)
+            futures: dict[Any, str] = {}
+            with ThreadPoolExecutor(max_workers=MESSAGE_FETCH_WORKERS) as executor:
+                def submit_next() -> bool:
+                    try:
+                        chat_id = next(chat_iterator)
+                    except StopIteration:
+                        return False
+                    until = _resume_boundary(boundaries.get(chat_id)) if mode == "resume" else None
+                    future = executor.submit(_fetch_chat_messages, client, chat_id, lower_bound, until)
+                    futures[future] = chat_id
+                    return True
+
+                for _ in range(min(MESSAGE_FETCH_WORKERS, len(pending_chat_ids))):
+                    submit_next()
+                while futures:
+                    done, _ = wait(futures, return_when=FIRST_COMPLETED)
+                    for future in done:
+                        chat_id = futures.pop(future)
+                        fetched_chat_id, message_rows = future.result()
+                        process_messages(fetched_chat_id, message_rows)
+                        chat_completed(chat_id)
+                        submit_next()
+        if checkpoint_enabled:
+            store.save_resume_chat_checkpoint(lower_bound, completed_chat_ids, complete=True)
         details.update({
             "chat_count": len(chats), "contact_count": contacts_saved,
             "contacts_skipped_on_resume": mode == "resume",
@@ -213,8 +294,18 @@ def collect(
             "coverage_note": "Radist recommends webhooks for real-time delivery; incremental REST uses overlap polling.",
         })
         store.finish_run(run_id, "succeeded", seen, saved, details)
+        if checkpoint_enabled:
+            try:
+                store.clear_resume_chat_checkpoint()
+            except Exception as checkpoint_error:
+                print(f"Could not clear completed Radist checkpoint: {checkpoint_error}", flush=True)
         return {"run_id": run_id, **details}
     except Exception as exc:
+        if checkpoint_enabled:
+            try:
+                store.save_resume_chat_checkpoint(lower_bound, completed_chat_ids)
+            except Exception as checkpoint_error:
+                details["checkpoint_save_error"] = str(checkpoint_error)[:500]
         store.finish_run(run_id, "failed", seen, saved, details, str(exc)[:2000])
         raise
 
