@@ -24,12 +24,44 @@ class PostgresStore:
             raise ValueError("DB_SCHEMA должен содержать только строчные латинские буквы, цифры и _")
         import psycopg
         self.schema = schema
-        self.conn = psycopg.connect(database_url, autocommit=False)
+        self.database_url = database_url
+        self.conn = psycopg.connect(self.database_url, autocommit=False)
+
+    def _ensure_connection(self) -> None:
+        """Ping the database and reconnect if a long API collection outlived the socket."""
+        import psycopg
+
+        closed = getattr(self.conn, "closed", None)
+        if closed is None:
+            return
+        if closed:
+            self.conn = psycopg.connect(self.database_url, autocommit=False)
+            return
+        try:
+            self.conn.execute("SELECT 1")
+            self.conn.commit()
+        except psycopg.Error:
+            try:
+                self.conn.rollback()
+                self.conn.execute("SELECT 1")
+                self.conn.commit()
+                return
+            except psycopg.Error:
+                try:
+                    self.conn.close()
+                except psycopg.Error:
+                    pass
+                self.conn = psycopg.connect(self.database_url, autocommit=False)
+
+    def heartbeat(self) -> None:
+        """Keep the database session alive while related entities are fetched from amoCRM."""
+        self._ensure_connection()
 
     def close(self) -> None:
         self.conn.close()
 
     def install_schema(self) -> None:
+        self._ensure_connection()
         # Render schema from our fixed template using safely-quoted identifier.
         from psycopg import sql
         qschema = sql.Identifier(self.schema)
@@ -58,6 +90,7 @@ class PostgresStore:
         self.conn.commit()
 
     def start_run(self, mode: str) -> int:
+        self._ensure_connection()
         cur = self.conn.execute(
             f'INSERT INTO "{self.schema}".sync_runs(mode,status) VALUES (%s,%s) RETURNING id',
             (mode, "running"),
@@ -70,6 +103,7 @@ class PostgresStore:
         from psycopg.types.json import Jsonb
         if not rows:
             return 0
+        self._ensure_connection()
         values = []
         max_ts = None
         for row in rows:
@@ -112,6 +146,7 @@ class PostgresStore:
         return len(values)
 
     def get_state(self, entity_type: str) -> tuple[int | None, bool] | None:
+        self._ensure_connection()
         row = self.conn.execute(
             f'SELECT max_source_timestamp,complete FROM "{self.schema}".sync_state WHERE entity_type=%s',
             (entity_type,),
@@ -119,6 +154,7 @@ class PostgresStore:
         return row if row else None
 
     def mark_complete(self, entity_type: str) -> None:
+        self._ensure_connection()
         self.conn.execute(
             f'''INSERT INTO "{self.schema}".sync_state(entity_type,last_success_at,max_source_timestamp,complete,rows_seen)
                 VALUES (%s,now(),NULL,true,0) ON CONFLICT(entity_type) DO UPDATE SET last_success_at=now(),complete=true''',
@@ -127,6 +163,7 @@ class PostgresStore:
         self.conn.commit()
 
     def mark_started(self, entity_type: str) -> None:
+        self._ensure_connection()
         self.conn.execute(
             f'''INSERT INTO "{self.schema}".sync_state(entity_type,last_success_at,max_source_timestamp,complete,rows_seen)
                 VALUES (%s,now(),NULL,false,0) ON CONFLICT(entity_type) DO UPDATE SET complete=false''',
@@ -137,6 +174,7 @@ class PostgresStore:
     def finish_run(self, run_id: int, status: str, records_seen: int, details: dict[str, Any]) -> None:
         from psycopg.types.json import Jsonb
 
+        self._ensure_connection()
         self.conn.execute(
             f'UPDATE "{self.schema}".sync_runs SET finished_at=now(),status=%s,records_seen=%s,details=%s WHERE id=%s',
             (status, records_seen, Jsonb(details), run_id),
