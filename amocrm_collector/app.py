@@ -135,6 +135,12 @@ async def collect_filtered(
                     key = entity_id(row)
                     if key is not None:
                         seen[key] = row
+                heartbeat = getattr(store, "heartbeat", None)
+                if callable(heartbeat):
+                    heartbeat()
+            heartbeat = getattr(store, "heartbeat", None)
+            if callable(heartbeat):
+                heartbeat()
     rows = list(seen.values())
     count = store.upsert_page(name, rows)
     store.mark_complete(name)
