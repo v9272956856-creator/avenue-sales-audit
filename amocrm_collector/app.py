@@ -150,7 +150,7 @@ def related_queries(
 ) -> list[tuple[str, str, dict[str, Any], int]]:
     queries: list[tuple[str, str, dict[str, Any], int]] = []
     if resource == "tasks":
-        for entity_type in ("leads", "contacts", "companies", "customers"):
+        for entity_type in ("leads", "contacts"):
             ids = sorted(relations[entity_type])
             if ids:
                 queries.append((
@@ -162,8 +162,6 @@ def related_queries(
         for entity_type, ids in (
             ("lead", relations["leads"]),
             ("contact", relations["contacts"]),
-            ("company", relations["companies"]),
-            ("customer", relations["customers"]),
             ("task", task_ids or set()),
         ):
             ordered = sorted(ids)
@@ -239,8 +237,7 @@ async def collect_all(api: AmoCRMClient, store: PostgresStore, mode: str) -> dic
     results["tasks"] = task_count
     task_ids = {value for task in tasks if (value := entity_id(task)) is not None}
 
-    for resource in ("events", "leads_notes", "contacts_notes", "companies_notes",
-                     "customers_notes", "talks"):
+    for resource in ("events", "leads_notes", "contacts_notes", "talks"):
         count, _ = await collect_filtered(
             api, store, resource, related_queries(resource, relations, task_ids)
         )
