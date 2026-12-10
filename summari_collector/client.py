@@ -206,8 +206,23 @@ class SummariClient:
                 return
             new_refs = [ref for ref in refs if ref.call_id not in seen_call_ids]
             if page > 0 and not new_refs:
+                soup = BeautifulSoup(_html, "html.parser")
+                pagination_links: list[str] = []
+                for anchor in soup.select("a[href]"):
+                    href = str(anchor.get("href") or "").strip()
+                    if not href or self.DETAIL_RE.search(urlparse(urljoin(self.base_url, href)).path):
+                        continue
+                    text = " ".join(anchor.get_text(" ", strip=True).split())
+                    classes = " ".join(anchor.get("class", []))
+                    rel = " ".join(anchor.get("rel", []))
+                    if "?" in href or "page" in classes.lower() or "next" in rel.lower():
+                        pagination_links.append(f"{text[:40]!r}: {href[:200]}")
+                    if len(pagination_links) >= 30:
+                        break
+                candidates = "; ".join(pagination_links) or "(none found)"
                 raise SummariHTTPError(
-                    f"Summari pagination did not advance at page {page}; the page repeated previously seen call IDs."
+                    f"Summari pagination did not advance at page {page}; repeated call IDs. "
+                    f"Response URL: {self.LIST_PATH}?p={page}. Candidate links: {candidates}"
                 )
             for ref in new_refs:
                 if start_at is not None and ref.list_call_at is not None and ref.list_call_at < start_at:
