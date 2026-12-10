@@ -1,0 +1,28 @@
+name: Sales dashboard checks
+
+on:
+  pull_request:
+    paths:
+      - "sales-dashboard/**"
+      - "migrations/003_sales_dashboard_v1.sql"
+      - ".github/workflows/sales-dashboard-check.yml"
+  workflow_dispatch:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sales-dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sales-dashboard/package-lock.json
+      - run: npm install
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - run: npm run build
