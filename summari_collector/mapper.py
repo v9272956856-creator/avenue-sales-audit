@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
+SAMARA = ZoneInfo("Europe/Samara")
 
 # Summari v22 fields collected directly from Summari. The keys are the
 # source_field_number values in field_registry; the values are its logical
@@ -13,7 +16,7 @@ _SECTION_26_FIELD_MAP: dict[str, dict[str, str]] = {
     "2": {"value": "note_id"},
     "3": {"value": "entity_id"},
     "4": {"display_name": "entity_type", "reference_id": "entity_type_code"},
-    "5": {"timestamp": "call_at"},
+    "5": {"date": "call_at_date", "timestamp": "call_at"},
     "6": {"value": "duration_sec"},
     "7": {"display_name": "audio_url"},
     "8": {"display_name": "call_summary"},
@@ -36,9 +39,15 @@ def map_summari_call_to_fields(call: Mapping[str, Any]) -> dict[str, dict[str, A
     if not isinstance(call.get("raw_payload"), Mapping):
         raise ValueError("Summari raw_payload must be a mapping of captured source fields")
 
+    call_at = call.get("call_at")
+    if isinstance(call_at, datetime):
+        call_at = call_at.replace(tzinfo=SAMARA) if call_at.tzinfo is None else call_at.astimezone(SAMARA)
+    call_at_date = call_at.date() if isinstance(call_at, datetime) else None
+    normalized_call = {**call, "call_at": call_at, "call_at_date": call_at_date}
+
     return {
         field_number: {
-            slot: call.get(source_key)
+            slot: normalized_call.get(source_key)
             for slot, source_key in slot_map.items()
         }
         for field_number, slot_map in _SECTION_26_FIELD_MAP.items()

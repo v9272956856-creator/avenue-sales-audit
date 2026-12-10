@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from summari_collector.mapping import parse_call_html
@@ -74,6 +74,7 @@ class SummariMappingTests(unittest.TestCase):
         self.assertEqual(mapped["2"], {"value": "note-88"})
         self.assertEqual(mapped["3"], {"value": "43981445"})
         self.assertEqual(mapped["4"], {"display_name": "Сделка", "reference_id": "lead"})
+        self.assertEqual(mapped["5"]["date"], call["call_at"].date())
         self.assertEqual(mapped["5"]["timestamp"], call["call_at"])
         self.assertEqual(mapped["6"], {"value": 57})
         self.assertEqual(mapped["7"], {"display_name": "https://audio.example/call.mp3"})
@@ -88,7 +89,21 @@ class SummariMappingTests(unittest.TestCase):
         self.assertEqual(mapped["1"], {"value": "7003"})
         self.assertIsNone(mapped["2"]["value"])
         self.assertIsNone(mapped["5"]["timestamp"])
+        self.assertIsNone(mapped["5"]["date"])
         self.assertIsNone(mapped["9"]["display_name"])
+
+    def test_derives_call_date_in_samara_timezone(self) -> None:
+        mapped = map_summari_call_to_fields(
+            {
+                "call_id": "7005",
+                "call_at": datetime(2026, 12, 10, 22, 30, tzinfo=timezone.utc),
+                "raw_payload": {"fields": {}},
+            }
+        )
+
+        self.assertEqual(mapped["5"]["date"].isoformat(), "2026-12-11")
+        self.assertEqual(mapped["5"]["timestamp"].hour, 2)
+        self.assertEqual(mapped["5"]["timestamp"].minute, 30)
 
     def test_requires_identity_and_captured_source_payload(self) -> None:
         with self.assertRaisesRegex(ValueError, "call_id is required"):
