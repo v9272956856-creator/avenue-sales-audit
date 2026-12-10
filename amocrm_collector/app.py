@@ -78,6 +78,7 @@ async def collect_resource(
     page_size: int,
     *,
     mode: str,
+    start_page: int = 1,
 ) -> int:
     state = store.get_state(name) if mode == "incremental" and name != "talks" else None
     store.mark_started(name)
@@ -89,7 +90,9 @@ async def collect_resource(
     if name == "users":
         params["with"] = "role,group"
     count = 0
-    async for rows in api.pages(path, collection, page_size=page_size, params=params):
+    async for rows in api.pages(
+        path, collection, page_size=page_size, params=params, start_page=start_page
+    ):
         count += store.upsert_page(name, rows)
     store.mark_complete(name)
     return count
@@ -259,6 +262,48 @@ async def collect_all(api: AmoCRMClient, store: PostgresStore, mode: str) -> dic
     return results
 
 
+async def collect_after_contact_interruption(
+    api: AmoCRMClient, store: PostgresStore, contacts_start_page: int
+) -> dict[str, int]:
+    """Resume the failed full load after the persisted contact page."""
+    store.mark_started("leads")
+    leads: list[dict[str, Any]] = []
+    params = {"filter[pipeline_id]": PHYSICAL_PIPELINE_ID, "with": "contacts"}
+    async for rows in api.pages("api/v4/leads", "leads", page_size=250, params=params):
+        leads.extend(rows)
+    store.mark_complete("leads")
+    relations = lead_relations(leads)
+
+    # These reference streams completed before the contact page failed.
+    for name in ("users", "lead_custom_fields", "contact_custom_fields"):
+        store.mark_complete(name)
+
+    contacts_count = await collect_resource(
+        api, store, "contacts", "api/v4/contacts", "contacts", 250,
+        mode="full", start_page=contacts_start_page,
+    )
+    task_count, tasks = await collect_filtered(
+        api, store, "tasks", related_queries("tasks", relations)
+    )
+    task_ids = {value for task in tasks if (value := entity_id(task)) is not None}
+
+    results: dict[str, int] = {"leads": 0, "contacts": contacts_count, "tasks": task_count}
+    for resource in ("events", "leads_notes", "contacts_notes", "talks"):
+        count, _ = await collect_filtered(
+            api, store, resource, related_queries(resource, relations, task_ids)
+        )
+        results[resource] = count
+
+    results["pipelines_and_statuses"] = await collect_pipeline_statuses(api, store)
+    event_types = await api.small_result("api/v4/events/types", "events_types")
+    results["event_types"] = store.upsert_page("event_types", event_types)
+    store.mark_complete("event_types")
+    task_types = await api.small_result("api/v4/account", "task_types", {"with": "task_types"})
+    results["task_types"] = store.upsert_page("task_types", task_types)
+    store.mark_complete("task_types")
+    return results
+
+
 async def run(mode: str, env: dict[str, str] | None = None) -> dict[str, int]:
     env = env or os.environ
     base_url = env.get("AMOCRM_BASE_URL", "").strip()
@@ -282,7 +327,15 @@ async def run(mode: str, env: dict[str, str] | None = None) -> dict[str, int]:
             probe = store.get_state("contacts")
             effective_mode = "incremental" if probe and probe[1] else "full"
         try:
-            results = await collect_all(api, store, effective_mode)
+            if mode == "resume_contacts":
+                contacts_start_page = int(env.get("AMOCRM_CONTACTS_START_PAGE", "1"))
+                if contacts_start_page < 1:
+                    raise ValueError("AMOCRM_CONTACTS_START_PAGE must be at least 1")
+                results = await collect_after_contact_interruption(
+                    api, store, contacts_start_page
+                )
+            else:
+                results = await collect_all(api, store, effective_mode)
         except Exception as exc:
             store.finish_run(run_id, "failed", 0, {"error": str(exc)}, error=str(exc))
             raise
@@ -297,7 +350,7 @@ async def run(mode: str, env: dict[str, str] | None = None) -> dict[str, int]:
 def main() -> None:
     load_dotenv(Path(__file__).parent / ".env")
     parser = argparse.ArgumentParser(description="Сбор исходных данных amoCRM API v4 в PostgreSQL")
-    parser.add_argument("--mode", choices=("auto", "full", "incremental"), default="auto")
+    parser.add_argument("--mode", choices=("auto", "full", "incremental", "resume_contacts"), default="auto")
     args = parser.parse_args()
     try:
         result = asyncio.run(run(args.mode))
