@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from typing import Any
 
 from psycopg import sql
@@ -10,8 +11,15 @@ from psycopg.types.json import Jsonb
 
 
 SOURCE = "amoCRM"
-ACTIVITY_START_EPOCH = 1767225600  # 2026-01-01 00:00:00 UTC
-DEAL_START_EPOCH = 1704067200     # 2024-01-01 00:00:00 UTC
+
+
+def _date_start_epoch(env_name: str, default: str) -> int:
+    start = date.fromisoformat(os.environ.get(env_name, default))
+    return int(datetime.combine(start, time.min, timezone.utc).timestamp())
+
+
+ACTIVITY_START_EPOCH = _date_start_epoch("AMOCRM_ACTIVITY_START_DATE", "2026-01-01")
+DEAL_START_EPOCH = _date_start_epoch("AMOCRM_DEAL_START_DATE", "2024-01-01")
 
 # (section_id, record_kind, identity field number)
 RESOURCE_SECTIONS: dict[str, tuple[int, str, str]] = {
