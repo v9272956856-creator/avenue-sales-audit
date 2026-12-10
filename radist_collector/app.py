@@ -171,8 +171,12 @@ def collect(
                     continue
                 seen += 1
                 created_at = message.get("created_at")
+                timezone_resolution = "unknown"
                 try:
-                    message_day = datetime.fromisoformat(str(created_at).replace("Z", "+00:00")).date() if created_at else None
+                    parsed_created_at = datetime.fromisoformat(str(created_at).replace("Z", "+00:00")) if created_at else None
+                    message_day = parsed_created_at.date() if parsed_created_at else None
+                    if parsed_created_at and parsed_created_at.utcoffset() is not None:
+                        timezone_resolution = "explicit_offset"
                 except ValueError:
                     message_day = None
                 if message_day is None:
@@ -182,7 +186,7 @@ def collect(
                 if mode == "incremental" and store.has_message(message_id):
                     break
                 mapped = map_message(message, chat)
-                store.save(17, "radist_message", mapped["message"], message, message_values(mapped), run_id)
+                store.save(17, "radist_message", mapped["message"], message, message_values(mapped), run_id, timezone_resolution=timezone_resolution)
                 saved += 1
                 author = message.get("author")
                 if isinstance(author, dict) and author.get("id") is not None:
