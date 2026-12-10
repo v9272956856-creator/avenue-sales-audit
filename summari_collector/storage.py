@@ -11,6 +11,7 @@ SOURCE_NAME = "Summari"
 STREAM_NAME = "processed_calls"
 SECTION_ID = 26
 RECORD_KIND = "summari_processed_call"
+SOURCE_TIMEZONE_RESOLUTION = "configured_source_zone"
 
 
 class PostgresStore:
@@ -94,12 +95,12 @@ class PostgresStore:
                 """INSERT INTO source_records
                    (section_id,record_kind,record_key,identity_origin,external_record_id,
                     key_registry_id,update_policy,raw_payload,source_timezone,timezone_resolution,ingestion_run_id)
-                   VALUES (%s,%s,%s,'source',%s,%s,'A1',%s,'Europe/Samara','source_admin_timezone',%s)
+                   VALUES (%s,%s,%s,'source',%s,%s,'A1',%s,'Europe/Samara',%s,%s)
                    ON CONFLICT (section_id,record_kind,record_key) WHERE analysis_run_id IS NULL
                    DO UPDATE SET raw_payload=EXCLUDED.raw_payload,ingestion_run_id=EXCLUDED.ingestion_run_id,ingested_at=now()
                    WHERE source_records.raw_payload IS DISTINCT FROM EXCLUDED.raw_payload
                    RETURNING record_id""",
-                (SECTION_ID, RECORD_KIND, call_id, call_id, identity["registry_id"], Jsonb(call["raw_payload"]), run_id),
+                (SECTION_ID, RECORD_KIND, call_id, call_id, identity["registry_id"], Jsonb(call["raw_payload"]), SOURCE_TIMEZONE_RESOLUTION, run_id),
             ).fetchone()
             if row:
                 record_id = int(row[0])
