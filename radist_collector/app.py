@@ -38,22 +38,6 @@ def _flatten_chats(inbox_rows: list[dict[str, Any]]) -> tuple[dict[str, dict[str
     return chats, contacts
 
 
-def _channel_name(chat: dict[str, Any]) -> str:
-    connection = chat.get("connection") if isinstance(chat.get("connection"), dict) else {}
-    name = connection.get("name") or chat.get("connection_name") or chat.get("channel_name")
-    return " ".join(str(name or "").split()).casefold()
-
-
-def _display_channel_name(chat: dict[str, Any]) -> str | None:
-    connection = chat.get("connection") if isinstance(chat.get("connection"), dict) else {}
-    name = connection.get("name") or chat.get("connection_name") or chat.get("channel_name")
-    return " ".join(str(name).split()) if name else None
-
-
-def _filter_channel_chats(chats: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    return {chat_id: chat for chat_id, chat in chats.items() if _channel_name(chat) in ALLOWED_CHANNELS}
-
-
 def collect(
     client: RadistClient,
     store: PostgresStore,
@@ -70,9 +54,43 @@ def collect(
     seen = saved = contacts_saved = authors_saved = missing_date = 0
     details: dict[str, Any] = {"mode": mode, "start_date": lower_bound.isoformat()}
     try:
-        chat_rows = list(client.chats())
+        sources = list(client.chat_sources())
+        allowed_sources = {
+            str(source["connection_id"]): source
+            for source in sources
+            if source.get("connection_id") is not None
+            and " ".join(str(source.get("name") or "").split()).casefold() in ALLOWED_CHANNELS
+        }
+        if not allowed_sources:
+            available = sorted({str(source.get("name")) for source in sources if source.get("name")})
+            raise RuntimeError(
+                "None of the configured Radist sources match the allowed channel names; "
+                f"available sources: {available}"
+            )
+        details.update({
+            "channel_source_count": len(sources),
+            "channel_filter": sorted(str(source.get("name")) for source in allowed_sources.values()),
+            "channel_filter_allowed": ["MAX Avenue Fiziki", "MAX Rassylki", "TG Avenue"],
+        })
+        chat_rows = list(client.chats(connection_ids=list(allowed_sources)))
         all_chats, contacts = _flatten_chats(chat_rows)
-        chats = _filter_channel_chats(all_chats)
+        chats = {}
+        for chat_id, raw_chat in all_chats.items():
+            raw_connection = raw_chat.get("connection") if isinstance(raw_chat.get("connection"), dict) else {}
+            connection_id = raw_chat.get("connection_id") or raw_chat.get("source_id") or raw_connection.get("id")
+            source = allowed_sources.get(str(connection_id))
+            if source is None:
+                continue
+            chat = dict(raw_chat)
+            chat["connection_id"] = connection_id
+            chat["connection"] = {**(chat.get("connection") if isinstance(chat.get("connection"), dict) else {}),
+                                  "name": source.get("name"), "type": source.get("type")}
+            chats[chat_id] = chat
+        if not chats:
+            raise RuntimeError(
+                "Radist returned no chats for the allowed sources: "
+                f"{sorted(str(source.get('name')) for source in allowed_sources.values())}"
+            )
         allowed_contact_ids = {
             str(chat.get("contact_id")) for chat in chats.values() if chat.get("contact_id") is not None
         }
@@ -129,8 +147,6 @@ def collect(
                     authors_saved += 1
         details.update({
             "chat_count": len(chats), "contact_count": contacts_saved,
-            "channel_filter": sorted({name for chat in chats.values() if (name := _display_channel_name(chat))}),
-            "channel_filter_allowed": ["MAX Avenue Fiziki", "MAX Rassylki", "TG Avenue"],
             "messages_without_timestamp": missing_date,
             "message_count_seen": seen, "message_count_saved": saved, "author_count": authors_saved,
             "pagination": "Radist until pagination per chat; cursor pagination for contacts/inbox",
