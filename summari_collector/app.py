@@ -80,7 +80,7 @@ def run(mode: str, start_date: str | None, env: dict[str, str] | None = None) ->
                 saved += 1
             if seen % 100 == 0:
                 print(f"Summari: просмотрено {seen}, новых/изменённых записей {saved}")
-        details["pages_scanned"] = "listed sequentially until end, start date, or first known incremental record"
+        details["pagination_note"] = "sequentially until end, start date, or first known incremental record"
         details["http_delay_seconds"] = client.request_delay
         store.finish_run(run_id, "succeeded", seen, saved, details)
         return {"records_seen": seen, "records_saved": saved}
