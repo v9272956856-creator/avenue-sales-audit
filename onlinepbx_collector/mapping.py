@@ -54,9 +54,9 @@ def _boolean(value: Any) -> bool | None:
     return None
 
 
-def _json_text(values: list[str]) -> str | None:
-    unique = list(dict.fromkeys(values))
-    return json.dumps(unique, ensure_ascii=False, separators=(",", ":")) if unique else None
+def _json_text(values: list[str | None]) -> str | None:
+    """Serialize one value per source event, preserving order and missing slots."""
+    return json.dumps(values, ensure_ascii=False, separators=(",", ":")) if values else None
 
 
 def map_call(call: dict[str, Any]) -> dict[str, Any]:
@@ -64,22 +64,19 @@ def map_call(call: dict[str, Any]) -> dict[str, Any]:
     events = call.get("events")
     if not isinstance(events, list):
         events = []
-    events = [event for event in events if isinstance(event, dict)]
+    event_objects = [event if isinstance(event, dict) else {} for event in events]
 
-    event_types = [str(event["type"]) for event in events if event.get("type") not in (None, "")]
-    event_ids = [
-        str(event["uuid"])
-        for event in events
-        if event.get("uuid") not in (None, "")
-    ]
-    internal_numbers = [str(event["number"]) for event in events if event.get("number") not in (None, "")]
+    # These JSON arrays stay positionally aligned with the original events list.
+    event_types = [_text(event.get("type")) for event in event_objects]
+    event_ids = [_text(event.get("uuid")) for event in event_objects]
+    internal_numbers = [_text(event.get("number")) for event in event_objects]
     arrivals = [
         _timestamp(event.get("timestamp"))
-        for event in events
+        for event in event_objects
         if event.get("number") not in (None, "") and event.get("timestamp") not in (None, "")
     ]
-    answers = [_timestamp(event.get("answered_stamp")) for event in events]
-    event_ends = [_timestamp(event.get("end_stamp")) for event in events]
+    answers = [_timestamp(event.get("answered_stamp")) for event in event_objects]
+    event_ends = [_timestamp(event.get("end_stamp")) for event in event_objects]
     arrivals = [value for value in arrivals if value is not None]
     answers = [value for value in answers if value is not None]
     event_ends = [value for value in event_ends if value is not None]
@@ -129,3 +126,25 @@ def map_call(call: dict[str, Any]) -> dict[str, Any]:
         "f_024_polnyy_originalnyy_otvet_api": call,
     }
 
+def map_events(call: dict[str, Any]) -> list[dict[str, Any]]:
+    """Map every nested event to a row while preserving its call and source order."""
+    events = call.get("events")
+    if not isinstance(events, list):
+        return []
+
+    mapped_events: list[dict[str, Any]] = []
+    for ordinal, raw_event in enumerate(events, start=1):
+        event = raw_event if isinstance(raw_event, dict) else {}
+        mapped_events.append(
+            {
+                "event_ordinal": ordinal,
+                "event_uuid": _text(event.get("uuid")),
+                "event_type": _text(event.get("type")),
+                "employee_number": _text(event.get("number")),
+                "event_timestamp": _timestamp(event.get("timestamp")),
+                "answered_at": _timestamp(event.get("answered_stamp")),
+                "ended_at": _timestamp(event.get("end_stamp")),
+                "raw_event": raw_event,
+            }
+        )
+    return mapped_events

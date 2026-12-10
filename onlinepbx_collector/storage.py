@@ -5,9 +5,10 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from .mapping import map_call
+from .mapping import map_call, map_events
 
 TABLE = "src_33_onlinepbx_1_onlinepbx_sobiraemye_dannye_po"
+EVENT_TABLE = "onlinepbx_call_events"
 SOURCE_NAME = "onlinePBX"
 STREAM_NAME = "calls"
 SECTION_ID = 33
@@ -165,6 +166,39 @@ class PostgresStore:
                             ON CONFLICT (record_id) DO UPDATE SET {updates}""",
                         values,
                     )
+
+                # Replace the event children for each changed call atomically so
+                # removed or reordered source events cannot leave stale rows.
+                event_record_ids = list(record_ids.values())
+                self.conn.execute(
+                    f"DELETE FROM {EVENT_TABLE} WHERE record_id = ANY(%s)",
+                    (event_record_ids,),
+                )
+                event_values = []
+                for key, call in valid.items():
+                    for event in map_events(call):
+                        event_values.append(
+                            (
+                                record_ids[key],
+                                event["event_ordinal"],
+                                event["event_uuid"],
+                                event["event_type"],
+                                event["employee_number"],
+                                event["event_timestamp"],
+                                event["answered_at"],
+                                event["ended_at"],
+                                Jsonb(event["raw_event"]),
+                            )
+                        )
+                if event_values:
+                    with self.conn.cursor() as cursor:
+                        cursor.executemany(
+                            f"""INSERT INTO {EVENT_TABLE}
+                                (record_id,event_ordinal,event_uuid,event_type,employee_number,
+                                 event_timestamp,answered_at,ended_at,raw_event)
+                                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                            event_values,
+                        )
 
             self.conn.execute(
                 """INSERT INTO ingestion_checkpoints(source_name,stream_name,checkpoint_value,updated_at)
