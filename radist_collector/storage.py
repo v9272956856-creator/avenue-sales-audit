@@ -162,6 +162,72 @@ class PostgresStore:
         ).fetchone()
         return str(row[0]) if row and row[0] else None
 
+    def message_boundaries(self, start_date: date) -> dict[str, str]:
+        """Load the oldest stored message timestamp for every chat in one query."""
+        rows = self.conn.execute(
+            """SELECT f_004_id_chata_radist::text,
+                      to_char(
+                          min(COALESCE(f_009_data_otpravki_at,
+                                       f_009_data_otpravki_date::timestamp AT TIME ZONE 'UTC'))
+                              AT TIME ZONE 'UTC',
+                          'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+               FROM public.src_17_radist_1_dannye_soobshcheniya_radist
+               WHERE f_004_id_chata_radist IS NOT NULL
+                 AND COALESCE(f_009_data_otpravki_at,
+                              f_009_data_otpravki_date::timestamp AT TIME ZONE 'UTC')
+                     >= (%s::date::timestamp AT TIME ZONE 'UTC')
+               GROUP BY f_004_id_chata_radist""",
+            (start_date,),
+        ).fetchall()
+        return {str(row[0]): str(row[1]) for row in rows if row[0] is not None and row[1] is not None}
+
+    def load_resume_chat_checkpoint(self, start_date: date) -> set[str]:
+        row = self.conn.execute(
+            """SELECT checkpoint_value
+               FROM public.ingestion_checkpoints
+               WHERE source_name=%s AND stream_name=%s""",
+            (SOURCE, "messages_resume"),
+        ).fetchone()
+        if not row or not row[0]:
+            return set()
+        try:
+            checkpoint = json.loads(row[0])
+        except (TypeError, ValueError):
+            return set()
+        if checkpoint.get("status") != "in_progress" or checkpoint.get("start_date") != start_date.isoformat():
+            return set()
+        values = checkpoint.get("completed_chat_ids", [])
+        return {str(value) for value in values if value is not None}
+
+    def save_resume_chat_checkpoint(
+        self,
+        start_date: date,
+        completed_chat_ids: set[str],
+        complete: bool = False,
+    ) -> None:
+        checkpoint = {
+            "status": "complete" if complete else "in_progress",
+            "start_date": start_date.isoformat(),
+            "completed_chat_ids": sorted(completed_chat_ids),
+        }
+        self.conn.execute(
+            """INSERT INTO public.ingestion_checkpoints
+                   (source_name, stream_name, checkpoint_value, updated_at)
+               VALUES (%s, %s, %s, now())
+               ON CONFLICT (source_name, stream_name)
+               DO UPDATE SET checkpoint_value=EXCLUDED.checkpoint_value,
+                             updated_at=now()""",
+            (SOURCE, "messages_resume", json.dumps(checkpoint, separators=(",", ":"))),
+        )
+
+    def clear_resume_chat_checkpoint(self) -> None:
+        self.conn.execute(
+            """UPDATE public.ingestion_checkpoints
+               SET checkpoint_value=NULL, updated_at=now()
+               WHERE source_name=%s AND stream_name=%s""",
+            (SOURCE, "messages_resume"),
+        )
+
     def has_message(self, message_id: str) -> bool:
         return self.conn.execute(
             "SELECT 1 FROM source_records WHERE section_id=17 AND record_kind='radist_message' AND record_key=%s AND analysis_run_id IS NULL",
