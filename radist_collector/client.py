@@ -51,7 +51,9 @@ class RadistClient:
             if not isinstance(payload, (dict, list)):
                 raise RadistAPIError(f"Unexpected JSON root for {path}: {type(payload).__name__}")
             return payload
-        raise RadistAPIError(f"Radist GET {path} failed after retries: HTTP {response.status_code}")
+        raise RadistAPIError(
+            f"Radist GET {path} failed after retries: HTTP {response.status_code}; params={params or {}}"
+        )
 
     @staticmethod
     def _data(payload: dict[str, Any] | list[Any], key: str) -> list[dict[str, Any]]:
