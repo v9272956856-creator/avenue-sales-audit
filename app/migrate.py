@@ -7,15 +7,16 @@ import sqlparse
 from app.settings import settings
 
 ROOT = Path(__file__).resolve().parents[1]
+MIGRATION_DIR = ROOT / "migrations"
+INITIAL_PARTS = sorted(MIGRATION_DIR.glob("001_initial_schema_part_*.sql"))
+FOLLOW_UP_MIGRATIONS = sorted(
+    path
+    for path in MIGRATION_DIR.glob("[0-9][0-9][0-9]_*.sql")
+    if not path.name.startswith("001_initial_schema_part_")
+)
 MIGRATION_PLANS = [
-    (
-        "001_initial_schema",
-        sorted((ROOT / "migrations").glob("001_initial_schema_part_*.sql")),
-    ),
-    (
-        "002_summari_http_transport_metadata",
-        [ROOT / "migrations" / "002_summari_http_transport_metadata.sql"],
-    ),
+    ("001_initial_schema", INITIAL_PARTS),
+    *((path.stem, [path]) for path in FOLLOW_UP_MIGRATIONS),
 ]
 
 
@@ -24,7 +25,7 @@ def sqlalchemy_url_to_psycopg(url: str) -> str:
 
 
 def main() -> None:
-    if not MIGRATION_PLANS[0][1]:
+    if not INITIAL_PARTS:
         raise RuntimeError("No initial schema migration parts were found")
     with psycopg.connect(sqlalchemy_url_to_psycopg(settings.database_url)) as connection:
         with connection.transaction():
