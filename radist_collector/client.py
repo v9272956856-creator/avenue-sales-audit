@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+import threading
 from datetime import date, datetime
 from typing import Any, Iterator
 from urllib.parse import urljoin
@@ -12,6 +13,35 @@ class RadistAPIError(RuntimeError):
     pass
 
 
+class RequestRateLimiter:
+    """Thread-safe start-time limiter with a shared cooldown after HTTP 429."""
+
+    def __init__(self, requests_per_second: float) -> None:
+        if requests_per_second <= 0:
+            raise ValueError("requests_per_second must be positive")
+        self.interval = 1.0 / requests_per_second
+        self._condition = threading.Condition()
+        self._next_at = 0.0
+        self._blocked_until = 0.0
+
+    def acquire(self) -> None:
+        while True:
+            with self._condition:
+                now = time.monotonic()
+                eligible_at = max(self._next_at, self._blocked_until)
+                if now >= eligible_at:
+                    self._next_at = now + self.interval
+                    return
+                self._condition.wait(timeout=eligible_at - now)
+
+    def defer(self, seconds: float) -> None:
+        with self._condition:
+            blocked_until = time.monotonic() + max(0.0, seconds)
+            self._blocked_until = max(self._blocked_until, blocked_until)
+            self._next_at = max(self._next_at, self._blocked_until)
+            self._condition.notify_all()
+
+
 class RadistClient:
     """Read-only Radist v2 client with bounded retries and documented limits."""
 
@@ -21,29 +51,40 @@ class RadistClient:
         self.company_id = str(company_id)
         self.base_url = base_url.rstrip("/") + "/"
         self.client = client or httpx.Client(timeout=timeout, headers={"X-Api-Key": api_key, "Accept": "application/json"})
-        self._last_request = 0.0
+        # Radist documents 5 req/s globally and 1 req/s for heavy endpoints.
+        # Keep 20% headroom and share these limiters across worker threads.
+        self._request_limiter = RequestRateLimiter(4.0)
+        self._heavy_limiter = RequestRateLimiter(0.8)
 
     def close(self) -> None:
         self.client.close()
 
     def get(self, path: str, params: dict[str, Any] | None = None, heavy: bool = False) -> dict[str, Any] | list[Any]:
-        interval = 1.0 if heavy else 0.21
         for attempt in range(6):
-            delay = interval - (time.monotonic() - self._last_request)
-            if delay > 0:
-                time.sleep(delay)
+            if heavy:
+                self._heavy_limiter.acquire()
+            self._request_limiter.acquire()
             url = urljoin(self.base_url, f"companies/{self.company_id}/{path.lstrip('/')}")
             response = self.client.get(url, params=params)
-            self._last_request = time.monotonic()
             if response.status_code == 429 or response.status_code >= 500:
                 if attempt == 5:
                     break
                 retry_after = response.headers.get("Retry-After")
                 try:
-                    pause = max(float(retry_after), interval) if retry_after else min(2 ** attempt, 30)
-                except ValueError:
-                    pause = min(2 ** attempt, 30)
-                time.sleep(pause)
+                    if response.status_code == 429:
+                        pause = max(float(retry_after), 3.0) if retry_after else max(3.0, 2 ** attempt)
+                    else:
+                        pause = max(float(retry_after), 1.0) if retry_after else min(2 ** attempt, 30)
+                except (TypeError, ValueError):
+                    pause = max(3.0, 2 ** attempt) if response.status_code == 429 else min(2 ** attempt, 30)
+                if response.status_code == 429:
+                    # Pause every worker together; independent retries can create a
+                    # second burst and trigger Radist's temporary block.
+                    self._request_limiter.defer(pause)
+                    if heavy:
+                        self._heavy_limiter.defer(pause)
+                else:
+                    time.sleep(pause)
                 continue
             if response.is_error:
                 raise RadistAPIError(f"Radist GET {path} failed: HTTP {response.status_code}: {response.text[:1000]}")
