@@ -22,9 +22,9 @@ def _list_page(call_id: int, call_at: str, next_page: int | None = None) -> str:
 class SummariClientTests(unittest.TestCase):
     def test_reads_all_pages_and_stops_at_the_oldest_requested_date(self) -> None:
         pages = {
-            "0": _list_page(7001, "10.12.2026 11:00", 1),
-            "1": _list_page(7000, "09.12.2026 09:30", 2),
-            "2": _list_page(6999, "31.12.2025 17:00"),
+            "1": _list_page(7001, "10.12.2026 11:00", 2),
+            "2": _list_page(7000, "09.12.2026 09:30", 3),
+            "3": _list_page(6999, "31.12.2025 17:00"),
         }
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -43,9 +43,9 @@ class SummariClientTests(unittest.TestCase):
 
     def test_reads_numeric_pages_even_without_next_page_links(self) -> None:
         pages = {
-            "0": _list_page(7001, "10.12.2026 11:00"),
-            "1": _list_page(7000, "09.12.2026 09:30"),
-            "2": "<html><body>No records</body></html>",
+            "1": _list_page(7001, "10.12.2026 11:00"),
+            "2": _list_page(7000, "09.12.2026 09:30"),
+            "3": "<html><body>No records</body></html>",
         }
         requested_pages: list[str | None] = []
 
@@ -62,7 +62,7 @@ class SummariClientTests(unittest.TestCase):
         client.close()
 
         self.assertEqual([ref.call_id for ref in refs], ["7001", "7000"])
-        self.assertEqual(requested_pages, ["0", "1", "2"])
+        self.assertEqual(requested_pages, ["1", "2", "3"])
 
     def test_stops_with_error_if_numeric_page_repeats_previous_page(self) -> None:
         html = _list_page(7001, "10.12.2026 11:00")
@@ -77,7 +77,7 @@ class SummariClientTests(unittest.TestCase):
         client.close()
 
     def test_incremental_iteration_stops_on_first_known_call(self) -> None:
-        html = _list_page(7001, "10.12.2026 11:00", 1)
+        html = _list_page(7001, "10.12.2026 11:00", 2)
         http = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=html, request=request)))
         client = SummariClient("https://app.summari.ru", request_delay=0, client=http)
         client._authenticated = True

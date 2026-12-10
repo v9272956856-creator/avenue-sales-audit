@@ -200,7 +200,7 @@ class SummariClient:
         if not self._authenticated:
             raise SummariHTTPError("Call authenticate() before reading Summari pages.")
         seen_call_ids: set[str] = set()
-        for page in range(max_pages):
+        for page in range(1, max_pages + 1):
             refs, _html = self._list_page(page)
             if not refs:
                 return
