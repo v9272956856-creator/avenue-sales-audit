@@ -70,7 +70,7 @@ jobs:
           import os
           from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
-          project_ref = "jfwxsamzwndvkuevbyjk"
+          project_ref = "yhiigmcaejbkeqprzyvi"
           password = os.environ.get("DATABASE_PASSWORD", "")
           uri = os.environ.get("DATABASE_URL", "").strip()
           source = os.environ.get("DATABASE_SESSION_POOLER", "").strip()
@@ -143,6 +143,8 @@ jobs:
           AMOCRM_BASE_URL: ${{ inputs.amocrm_base_url }}
           AMOCRM_ACCESS_TOKEN: ${{ secrets.AMOCRM_ACCESS_TOKEN }}
           DB_SCHEMA: public
+          AMOCRM_ACTIVITY_START_DATE: "2026-01-01"
+          AMOCRM_DEAL_START_DATE: "2024-01-01"
           AMOCRM_REQUESTS_PER_SECOND: "6"
           AMOCRM_MAX_CONCURRENCY: "6"
           HTTP_TIMEOUT_SECONDS: "60"
