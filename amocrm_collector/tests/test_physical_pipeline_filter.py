@@ -18,6 +18,7 @@ class FakeStore:
         self.rows = []
         self.started = []
         self.completed = []
+        self.heartbeats = 0
 
     def mark_started(self, name):
         self.started.append(name)
@@ -27,6 +28,9 @@ class FakeStore:
 
     def mark_complete(self, name):
         self.completed.append(name)
+
+    def heartbeat(self):
+        self.heartbeats += 1
 
 
 class PhysicalPipelineFilterTests(unittest.TestCase):
@@ -59,6 +63,7 @@ class PhysicalPipelineFilterTests(unittest.TestCase):
         asyncio.run(collect_filtered(api, store, "events", queries))
         self.assertEqual([call[2] for call in api.calls], [100, 100])
         self.assertEqual([len(call[3]["filter[entity_id][]"]) for call in api.calls], [10, 1])
+        self.assertEqual(store.heartbeats, 4)
 
     def test_contact_directory_remains_unfiltered(self):
         contact_resources = [r for r in resources(250) if r[0] == "contacts"]
