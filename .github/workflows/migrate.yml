@@ -38,7 +38,7 @@ jobs:
           import os
           from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
-          project_ref = "jfwxsamzwndvkuevbyjk"
+          project_ref = "yhiigmcaejbkeqprzyvi"
           password = os.environ.get("DATABASE_PASSWORD", "")
           uri = os.environ.get("DATABASE_URL", "").strip()
           source = os.environ.get("DATABASE_SESSION_POOLER", "").strip()
