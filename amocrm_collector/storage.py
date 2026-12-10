@@ -39,6 +39,22 @@ RESOURCE_SECTIONS: dict[str, tuple[int, str, str]] = {
 }
 
 
+def _json_safe(value: Any) -> Any:
+    """Replace PostgreSQL-incompatible NUL characters while preserving other source data."""
+    if isinstance(value, str):
+        return value.replace("\\x00", "\\uFFFD")
+    if isinstance(value, list):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_json_safe(item) for item in value)
+    if isinstance(value, dict):
+        return {
+            (key.replace("\\x00", "\\uFFFD") if isinstance(key, str) else key): _json_safe(item)
+            for key, item in value.items()
+        }
+    return value
+
+
 def _epoch(value: Any) -> int | None:
     if isinstance(value, bool) or value is None:
         return None
@@ -194,7 +210,7 @@ class PostgresStore:
             """INSERT INTO ingestion_quarantine
                (source_name,stream_name,reason,raw_payload,external_record_id,ingestion_run_id)
                VALUES (%s,%s,%s,%s,%s,%s)""",
-            (SOURCE, stream, reason, Jsonb(row), None, self._run_id),
+            (SOURCE, stream, reason, Jsonb(_json_safe(row)), None, self._run_id),
         )
 
     def _save_one(
@@ -242,7 +258,7 @@ class PostgresStore:
             result = self.conn.execute(
                 insert,
                 (section_id, record_kind, external_id, external_id, identity["registry_id"],
-                 identity["policy"], Jsonb(raw), source_created_at, source_updated_at,
+                 identity["policy"], Jsonb(_json_safe(raw)), source_created_at, source_updated_at,
                  "unix_epoch" if source_created_at or source_updated_at else "unknown",
                  self._run_id, row.get("is_deleted")),
             ).fetchone()
@@ -314,7 +330,7 @@ class PostgresStore:
             self.conn.execute(
                 """UPDATE ingestion_runs SET finished_at=now(),status=%s,records_seen=%s,
                    records_saved=%s,details=%s,error_summary=%s WHERE run_id=%s""",
-                (status, max(records_seen, self._seen), self._saved, Jsonb(detail), error, run_id),
+                (status, max(records_seen, self._seen), self._saved, Jsonb(_json_safe(detail)), error, run_id),
             )
             if status == "succeeded":
                 now_epoch = str(int(datetime.now(timezone.utc).timestamp()))
