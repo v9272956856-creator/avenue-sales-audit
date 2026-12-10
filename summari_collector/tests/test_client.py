@@ -64,6 +64,29 @@ class SummariClientTests(unittest.TestCase):
         self.assertEqual([ref.call_id for ref in refs], ["7001", "7000"])
         self.assertEqual(requested_pages, ["1", "2", "3"])
 
+    def test_treats_repeated_page_beyond_last_linked_page_as_end(self) -> None:
+        pages = {
+            "1": _list_page(7001, "10.12.2026 11:00", 2),
+            "2": _list_page(7000, "09.12.2026 09:30", 2),
+            "3": _list_page(7000, "09.12.2026 09:30", 2),
+        }
+        requested_pages: list[str | None] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            page = request.url.params.get("p")
+            requested_pages.append(page)
+            return httpx.Response(200, text=pages[page], request=request)
+
+        http = httpx.Client(transport=httpx.MockTransport(handler))
+        client = SummariClient("https://app.summari.ru", request_delay=0, client=http)
+        client._authenticated = True
+
+        refs = list(client.iter_calls())
+        client.close()
+
+        self.assertEqual([ref.call_id for ref in refs], ["7001", "7000"])
+        self.assertEqual(requested_pages, ["1", "2", "3"])
+
     def test_stops_with_error_if_numeric_page_repeats_previous_page(self) -> None:
         html = _list_page(7001, "10.12.2026 11:00")
         http = httpx.Client(
