@@ -86,8 +86,11 @@ class AmoCRMClient:
         page_size: int,
         params: dict[str, Any] | None = None,
         all_pages: bool = True,
+        start_page: int = 1,
     ) -> AsyncIterator[list[dict[str, Any]]]:
-        page = 1
+        if start_page < 1:
+            raise ValueError("start_page must be at least 1")
+        page = start_page
         while True:
             query = dict(params or {})
             query.update({"page": page, "limit": page_size})
