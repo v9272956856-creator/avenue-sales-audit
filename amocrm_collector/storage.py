@@ -42,14 +42,14 @@ RESOURCE_SECTIONS: dict[str, tuple[int, str, str]] = {
 def _json_safe(value: Any) -> Any:
     """Replace PostgreSQL-incompatible NUL characters while preserving other source data."""
     if isinstance(value, str):
-        return value.replace("\\x00", "\\uFFFD")
+        return value.replace("\x00", "\uFFFD")
     if isinstance(value, list):
         return [_json_safe(item) for item in value]
     if isinstance(value, tuple):
         return tuple(_json_safe(item) for item in value)
     if isinstance(value, dict):
         return {
-            (key.replace("\\x00", "\\uFFFD") if isinstance(key, str) else key): _json_safe(item)
+            (key.replace("\x00", "\uFFFD") if isinstance(key, str) else key): _json_safe(item)
             for key, item in value.items()
         }
     return value
