@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date, datetime
 from typing import Any
 
 from psycopg import sql
@@ -11,6 +12,20 @@ from psycopg.types.json import Jsonb
 SOURCE = "Radist"
 STREAM = "messages"
 SECTIONS = {17: "radist_message", 18: "radist_contact", 19: "radist_author"}
+
+
+def _paired_temporal_value(value: Any, date_column: str, timestamp_column: str) -> tuple[str, Any]:
+    """Choose one physical representation when a registry field has date and timestamp columns."""
+    if isinstance(value, datetime):
+        return timestamp_column, value
+    if isinstance(value, date):
+        return date_column, value
+    if isinstance(value, str):
+        text = value.strip()
+        if len(text) > 10 and text[:10].count("-") == 2 and text[10] in {"T", " "}:
+            return timestamp_column, value
+        return date_column, value[:10]
+    return timestamp_column, value
 
 
 class PostgresStore:
@@ -76,7 +91,16 @@ class PostgresStore:
                 value = values.get(field["number"])
                 if value is None:
                     continue
-                for kind, column in field["columns"].items():
+                field_columns = field["columns"]
+                date_column = field_columns.get("date")
+                timestamp_column = field_columns.get("timestamp") or field_columns.get("at")
+                if date_column and timestamp_column:
+                    column, stored_value = _paired_temporal_value(value, date_column, timestamp_column)
+                    if not re.fullmatch(r"f_[a-z0-9_]+", column):
+                        raise RuntimeError(f"Unsafe generated column name: {column!r}")
+                    cols[column] = stored_value
+                    continue
+                for kind, column in field_columns.items():
                     if not re.fullmatch(r"f_[a-z0-9_]+", column):
                         raise RuntimeError(f"Unsafe generated column name: {column!r}")
                     if kind in {"reference_id", "id"}:
