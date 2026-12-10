@@ -64,7 +64,6 @@ def resources(page_size: int) -> list[tuple[str, str, str, int]]:
     return [
         ("contacts", "api/v4/contacts", "contacts", min(page_size, 250)),
         ("users", "api/v4/users", "users", min(page_size, 250)),
-        ("roles", "api/v4/roles", "roles", min(page_size, 250)),
         ("lead_custom_fields", "api/v4/leads/custom_fields", "custom_fields", min(page_size, 250)),
         ("contact_custom_fields", "api/v4/contacts/custom_fields", "custom_fields", min(page_size, 250)),
     ]
@@ -98,19 +97,20 @@ async def collect_resource(
     return count
 
 
-async def collect_physical_leads(api: AmoCRMClient, store: PostgresStore) -> list[dict[str, Any]]:
-    """Always read the complete target pipeline so activity scopes are never incomplete."""
+async def collect_physical_leads(api: AmoCRMClient, store: PostgresStore) -> tuple[list[dict[str, Any]], int]:
+    """Read all target-pipeline IDs for activity links; persist cards from the configured start date."""
     store.mark_started("leads")
     leads: list[dict[str, Any]] = []
+    saved = 0
     params = {
         "filter[pipeline_id]": PHYSICAL_PIPELINE_ID,
         "with": "contacts",
     }
     async for rows in api.pages("api/v4/leads", "leads", page_size=250, params=params):
-        store.upsert_page("leads", rows)
+        saved += store.upsert_page("leads", rows)
         leads.extend(rows)
     store.mark_complete("leads")
-    return leads
+    return leads, saved
 
 
 async def collect_filtered(
@@ -133,7 +133,10 @@ async def collect_filtered(
                 for row in rows:
                     key = entity_id(row)
                     if key is not None:
-                        seen[key] = row
+                        stored_row = dict(row)
+                        if collection == "events":
+                            stored_row["_collector_entity_type"] = params.get("filter[entity]")
+                        seen[key] = stored_row
     rows = list(seen.values())
     count = store.upsert_page(name, rows)
     store.mark_complete(name)
@@ -213,7 +216,7 @@ async def collect_pipeline_statuses(api: AmoCRMClient, store: PostgresStore) -> 
 
 async def collect_all(api: AmoCRMClient, store: PostgresStore, mode: str) -> dict[str, int]:
     # Pipeline-specific leads are fetched first to establish the exact ID scope.
-    leads = await collect_physical_leads(api, store)
+    leads, lead_count = await collect_physical_leads(api, store)
     relations = lead_relations(leads)
 
     base_jobs = [
@@ -229,7 +232,7 @@ async def collect_all(api: AmoCRMClient, store: PostgresStore, mode: str) -> dic
         raise RuntimeError("Сбор справочников завершился с ошибками: " + ", ".join(
             f"{name}: {error}" for name, error in failures
         ))
-    results: dict[str, int] = {"leads": len(leads)}
+    results: dict[str, int] = {"leads": lead_count}
     results.update({name: int(result) for (name, _), result in zip(base_jobs, base_results)})
 
     task_count, tasks = await collect_filtered(api, store, "tasks", related_queries("tasks", relations))
@@ -269,7 +272,7 @@ async def run(mode: str, env: dict[str, str] | None = None) -> dict[str, int]:
         timeout=float(env.get("HTTP_TIMEOUT_SECONDS", "60")),
     )
     try:
-        store.install_schema()
+        store.validate_schema()
         run_id = store.start_run(mode)
         effective_mode = mode
         if mode == "auto":
@@ -278,7 +281,7 @@ async def run(mode: str, env: dict[str, str] | None = None) -> dict[str, int]:
         try:
             results = await collect_all(api, store, effective_mode)
         except Exception as exc:
-            store.finish_run(run_id, "failed", 0, {"error": str(exc)})
+            store.finish_run(run_id, "failed", 0, {"error": str(exc)}, error=str(exc))
             raise
         total = sum(results.values())
         store.finish_run(run_id, "succeeded", total, {"resources": results, "effective_mode": effective_mode})
