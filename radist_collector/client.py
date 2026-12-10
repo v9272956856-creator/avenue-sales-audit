@@ -78,9 +78,15 @@ class RadistClient:
             cursor = str(next_cursor)
             seen.add(cursor)
 
-    def chats(self) -> Iterator[dict[str, Any]]:
+    def chat_sources(self) -> Iterator[dict[str, Any]]:
+        yield from self._cursor_pages("messaging/chats/sources/", "sources")
+
+    def chats(self, connection_ids: list[str] | None = None) -> Iterator[dict[str, Any]]:
         # This inbox endpoint is limited to one request per second by Radist.
-        yield from self._cursor_pages("messaging/chats/with_contacts/", "contacts", heavy=True)
+        params: dict[str, Any] = {"sort_order": "new_first"} if connection_ids else {}
+        if connection_ids:
+            params["connection_ids"] = connection_ids
+        yield from self._cursor_pages("messaging/chats/with_contacts/", "contacts", params, heavy=True)
 
     def contacts(self) -> Iterator[dict[str, Any]]:
         yield from self._cursor_pages("contacts/", "contacts", heavy=True)
