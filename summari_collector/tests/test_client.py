@@ -41,6 +41,41 @@ class SummariClientTests(unittest.TestCase):
         self.assertEqual([ref.call_id for ref in refs], ["7001", "7000"])
         self.assertEqual(refs[0].list_call_at, datetime(2026, 12, 10, 11, 0, tzinfo=ZoneInfo("Europe/Samara")))
 
+    def test_reads_numeric_pages_even_without_next_page_links(self) -> None:
+        pages = {
+            "0": _list_page(7001, "10.12.2026 11:00"),
+            "1": _list_page(7000, "09.12.2026 09:30"),
+            "2": "<html><body>No records</body></html>",
+        }
+        requested_pages: list[str | None] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            page = request.url.params.get("p")
+            requested_pages.append(page)
+            return httpx.Response(200, text=pages[page], request=request)
+
+        http = httpx.Client(transport=httpx.MockTransport(handler))
+        client = SummariClient("https://app.summari.ru", request_delay=0, client=http)
+        client._authenticated = True
+
+        refs = list(client.iter_calls())
+        client.close()
+
+        self.assertEqual([ref.call_id for ref in refs], ["7001", "7000"])
+        self.assertEqual(requested_pages, ["0", "1", "2"])
+
+    def test_stops_with_error_if_numeric_page_repeats_previous_page(self) -> None:
+        html = _list_page(7001, "10.12.2026 11:00")
+        http = httpx.Client(
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, text=html, request=request))
+        )
+        client = SummariClient("https://app.summari.ru", request_delay=0, client=http)
+        client._authenticated = True
+
+        with self.assertRaisesRegex(SummariHTTPError, "pagination did not advance"):
+            list(client.iter_calls())
+        client.close()
+
     def test_incremental_iteration_stops_on_first_known_call(self) -> None:
         html = _list_page(7001, "10.12.2026 11:00", 1)
         http = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=html, request=request)))
