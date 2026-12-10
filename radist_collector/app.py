@@ -9,7 +9,11 @@ from .client import RadistClient
 from .mapping import author_values, contact_values, map_author, map_contact, map_message, message_values
 from .storage import PostgresStore
 
-ALLOWED_CHANNELS = frozenset({"max avenue fiziki", "max rassylki", "tg avenue"})
+ALLOWED_CHANNELS = frozenset({
+    "max avenue fiziki", "авеню физики",
+    "max rassylki", "макс рассылки",
+    "tg avenue", "tg авеню",
+})
 
 
 def _objects(value: Any) -> list[dict[str, Any]]:
@@ -70,7 +74,7 @@ def collect(
         details.update({
             "channel_source_count": len(sources),
             "channel_filter": sorted(str(source.get("name")) for source in allowed_sources.values()),
-            "channel_filter_allowed": ["MAX Avenue Fiziki", "MAX Rassylki", "TG Avenue"],
+            "channel_filter_allowed": ["MAX Avenue Fiziki", "Авеню Физики", "MAX Rassylki", "Макс Рассылки", "TG Avenue", "TG Авеню"],
         })
         chat_rows = list(client.chats(connection_ids=list(allowed_sources)))
         all_chats, contacts = _flatten_chats(chat_rows)
