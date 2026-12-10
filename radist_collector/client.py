@@ -96,14 +96,19 @@ class RadistClient:
     def contacts(self) -> Iterator[dict[str, Any]]:
         yield from self._cursor_pages("contacts/", "contacts", heavy=True)
 
-    def messages(self, chat_id: str | int, start_date: str | date | None = None) -> Iterator[dict[str, Any]]:
+    def messages(
+        self,
+        chat_id: str | int,
+        start_date: str | date | None = None,
+        until: str | None = None,
+    ) -> Iterator[dict[str, Any]]:
         lower_bound = date.fromisoformat(start_date) if isinstance(start_date, str) else start_date
-        until = None
+        cursor = until
         seen: set[str] = set()
         while True:
             params: dict[str, Any] = {"chat_id": chat_id}
-            if until:
-                params["until"] = until
+            if cursor:
+                params["until"] = cursor
             payload = self.get("messaging/messages/", params)
             batch = self._data(payload, "messages")
             if not batch:
@@ -129,5 +134,5 @@ class RadistClient:
             until_value = oldest.get("created_at") or oldest.get("message_id")
             if until_value is None or str(until_value) in seen:
                 break
-            until = until_value
+            cursor = until_value
             seen.add(str(until_value))

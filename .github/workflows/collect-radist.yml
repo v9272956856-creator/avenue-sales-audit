@@ -6,7 +6,7 @@ on:
       mode:
         description: Collection mode
         type: choice
-        options: [full, incremental]
+        options: [full, incremental, resume]
         default: full
         required: true
       start_date:

@@ -142,6 +142,26 @@ class PostgresStore:
         ).fetchall()
         return {str(r[0]) for r in rows}
 
+    def oldest_message_until(self, chat_id: str, start_date: date) -> str | None:
+        row = self.conn.execute(
+            """SELECT to_char(
+                       COALESCE(f_009_data_otpravki_at,
+                                f_009_data_otpravki_date::timestamp AT TIME ZONE 'UTC')
+                           AT TIME ZONE 'UTC',
+                       'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+               FROM public.src_17_radist_1_dannye_soobshcheniya_radist
+               WHERE f_004_id_chata_radist=%s
+                 AND COALESCE(f_009_data_otpravki_at,
+                              f_009_data_otpravki_date::timestamp AT TIME ZONE 'UTC')
+                     >= (%s::date::timestamp AT TIME ZONE 'UTC')
+               ORDER BY COALESCE(f_009_data_otpravki_at,
+                                 f_009_data_otpravki_date::timestamp AT TIME ZONE 'UTC') ASC,
+                        f_001_id_soobshcheniya_radist ASC
+               LIMIT 1""",
+            (str(chat_id), start_date),
+        ).fetchone()
+        return str(row[0]) if row and row[0] else None
+
     def has_message(self, message_id: str) -> bool:
         return self.conn.execute(
             "SELECT 1 FROM source_records WHERE section_id=17 AND record_kind='radist_message' AND record_key=%s AND analysis_run_id IS NULL",

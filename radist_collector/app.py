@@ -2,12 +2,19 @@ from __future__ import annotations
 
 import argparse
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from .client import RadistClient
 from .mapping import author_values, contact_values, map_author, map_contact, map_message, message_values
 from .storage import PostgresStore
+
+def _resume_boundary(oldest_timestamp: str | None) -> str | None:
+    if not oldest_timestamp:
+        return None
+    parsed = datetime.fromisoformat(oldest_timestamp.replace("Z", "+00:00"))
+    return (parsed + timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
+
 
 ALLOWED_CHANNELS = frozenset({
     "max avenue fiziki", "авеню физики",
@@ -69,7 +76,7 @@ def collect(
     mode: str = "incremental",
     start_date: str = "2026-01-01",
 ) -> dict[str, Any]:
-    if mode not in {"full", "incremental"}:
+    if mode not in {"full", "incremental", "resume"}:
         raise ValueError("mode must be full or incremental")
     try:
         lower_bound = date.fromisoformat(start_date)
@@ -165,7 +172,10 @@ def collect(
                 contacts_saved += 1
         for chat in chats.values():
             chat_id = str(chat["id"])
-            for message in client.messages(chat_id, start_date=lower_bound):
+            until = None
+            if mode == "resume":
+                until = _resume_boundary(store.oldest_message_until(chat_id, lower_bound))
+            for message in client.messages(chat_id, start_date=lower_bound, until=until):
                 message_id = str(message.get("message_id") or message.get("id") or "")
                 if not message_id:
                     continue
@@ -209,7 +219,7 @@ def collect(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Collect Radist.Online API v2 data")
-    parser.add_argument("--mode", choices=("full", "incremental"), default="incremental")
+    parser.add_argument("--mode", choices=("full", "incremental", "resume"), default="incremental")
     parser.add_argument("--start-date", default="2026-01-01", help="Include messages on or after YYYY-MM-DD")
     args = parser.parse_args()
     api_key = os.getenv("RADIST_API_KEY", "").strip()
