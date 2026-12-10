@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 from summari_collector.mapping import parse_call_html
@@ -74,7 +74,7 @@ class SummariMappingTests(unittest.TestCase):
         self.assertEqual(mapped["2"], {"value": "note-88"})
         self.assertEqual(mapped["3"], {"value": "43981445"})
         self.assertEqual(mapped["4"], {"display_name": "Сделка", "reference_id": "lead"})
-        self.assertEqual(mapped["5"]["date"], call["call_at"].date())
+        self.assertIsNone(mapped["5"]["date"])
         self.assertEqual(mapped["5"]["timestamp"], call["call_at"])
         self.assertEqual(mapped["6"], {"value": 57})
         self.assertEqual(mapped["7"], {"display_name": "https://audio.example/call.mp3"})
@@ -92,7 +92,7 @@ class SummariMappingTests(unittest.TestCase):
         self.assertIsNone(mapped["5"]["date"])
         self.assertIsNone(mapped["9"]["display_name"])
 
-    def test_derives_call_date_in_samara_timezone(self) -> None:
+    def test_keeps_call_timestamp_in_samara_timezone_without_filling_date_slot(self) -> None:
         mapped = map_summari_call_to_fields(
             {
                 "call_id": "7005",
@@ -101,9 +101,21 @@ class SummariMappingTests(unittest.TestCase):
             }
         )
 
-        self.assertEqual(mapped["5"]["date"].isoformat(), "2026-12-11")
+        self.assertIsNone(mapped["5"]["date"])
         self.assertEqual(mapped["5"]["timestamp"].hour, 2)
         self.assertEqual(mapped["5"]["timestamp"].minute, 30)
+
+    def test_maps_date_only_call_at_to_date_slot(self) -> None:
+        mapped = map_summari_call_to_fields(
+            {
+                "call_id": "7006",
+                "call_at": date(2026, 12, 10),
+                "raw_payload": {"fields": {}},
+            }
+        )
+
+        self.assertEqual(mapped["5"]["date"], date(2026, 12, 10))
+        self.assertIsNone(mapped["5"]["timestamp"])
 
     def test_requires_identity_and_captured_source_payload(self) -> None:
         with self.assertRaisesRegex(ValueError, "call_id is required"):

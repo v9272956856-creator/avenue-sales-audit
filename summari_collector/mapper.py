@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -42,7 +42,12 @@ def map_summari_call_to_fields(call: Mapping[str, Any]) -> dict[str, dict[str, A
     call_at = call.get("call_at")
     if isinstance(call_at, datetime):
         call_at = call_at.replace(tzinfo=SAMARA) if call_at.tzinfo is None else call_at.astimezone(SAMARA)
-    call_at_date = call_at.date() if isinstance(call_at, datetime) else None
+        call_at_date = None
+    elif isinstance(call_at, date):
+        call_at_date = call_at
+        call_at = None
+    else:
+        call_at_date = None
     normalized_call = {**call, "call_at": call_at, "call_at_date": call_at_date}
 
     return {
