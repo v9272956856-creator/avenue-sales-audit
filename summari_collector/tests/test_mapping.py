@@ -5,9 +5,13 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from summari_collector.mapping import parse_call_html
+from summari_collector.storage import SOURCE_TIMEZONE_RESOLUTION
 
 
 class SummariMappingTests(unittest.TestCase):
+    def test_storage_timezone_resolution_matches_database_enum(self) -> None:
+        self.assertEqual(SOURCE_TIMEZONE_RESOLUTION, "configured_source_zone")
+
     def setUp(self) -> None:
         self.html = """<!doctype html>
         <html><head><title>ProcessedCall object (7001) | Изменить Звонок | Summari.ru</title></head>

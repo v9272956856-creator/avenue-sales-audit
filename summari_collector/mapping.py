@@ -65,7 +65,7 @@ def parse_call_html(html: str, detail_url: str, fallback_call_at: datetime | Non
         if label == "Транскрипт" and value_node is not None:
             value = _clean_text(value_node.find("pre") or value_node, preserve_newlines=True)
         elif label == "Саммари звонка" and value_node is not None:
-            summary_node = value_node.find(style=re.compile("white-space\s*:\s*pre-wrap")) or value_node
+            summary_node = value_node.find(style=re.compile(r"white-space\s*:\s*pre-wrap")) or value_node
             value = _clean_text(summary_node, preserve_newlines=True)
         else:
             value = _clean_text(value_node)
