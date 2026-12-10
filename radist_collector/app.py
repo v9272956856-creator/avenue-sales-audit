@@ -67,7 +67,7 @@ def collect(
     client: RadistClient,
     store: PostgresStore,
     mode: str = "incremental",
-    start_date: str = "2024-01-01",
+    start_date: str = "2026-01-01",
 ) -> dict[str, Any]:
     if mode not in {"full", "incremental"}:
         raise ValueError("mode must be full or incremental")
@@ -210,7 +210,7 @@ def collect(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Collect Radist.Online API v2 data")
     parser.add_argument("--mode", choices=("full", "incremental"), default="incremental")
-    parser.add_argument("--start-date", default="2024-01-01", help="Include messages on or after YYYY-MM-DD")
+    parser.add_argument("--start-date", default="2026-01-01", help="Include messages on or after YYYY-MM-DD")
     args = parser.parse_args()
     api_key = os.getenv("RADIST_API_KEY", "").strip()
     company_id = os.getenv("RADIST_COMPANY_ID", "").strip()
