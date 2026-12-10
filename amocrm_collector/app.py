@@ -268,7 +268,7 @@ async def run(mode: str, env: dict[str, str] | None = None) -> dict[str, int]:
     db_url = env.get("DATABASE_URL", "").strip()
     if not base_url or not token or not db_url:
         raise ValueError("Заполните AMOCRM_BASE_URL, AMOCRM_ACCESS_TOKEN и DATABASE_URL в .env")
-    store = PostgresStore(db_url, env.get("DB_SCHEMA", "amocrm_raw"))
+    store = PostgresStore(db_url, env.get("DB_SCHEMA", "public"))
     api = AmoCRMClient(
         base_url,
         token,
