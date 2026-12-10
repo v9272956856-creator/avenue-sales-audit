@@ -16,6 +16,12 @@ on:
           - auto
           - full
           - incremental
+          - resume_contacts
+      contacts_start_page:
+        description: "Page to resume contacts from when mode is resume_contacts"
+        required: true
+        default: 1
+        type: number
 
 permissions:
   contents: read
@@ -145,6 +151,7 @@ jobs:
           DB_SCHEMA: public
           AMOCRM_ACTIVITY_START_DATE: "2026-01-01"
           AMOCRM_DEAL_START_DATE: "2024-01-01"
+          AMOCRM_CONTACTS_START_PAGE: ${{ inputs.contacts_start_page }}
           AMOCRM_REQUESTS_PER_SECOND: "6"
           AMOCRM_MAX_CONCURRENCY: "6"
           HTTP_TIMEOUT_SECONDS: "60"
