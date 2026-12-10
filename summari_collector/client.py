@@ -199,19 +199,23 @@ class SummariClient:
     def iter_calls(self, *, start_at: datetime | None = None, known_call: Callable[[str], bool] | None = None, max_pages: int = 1000) -> Iterator[CallRef]:
         if not self._authenticated:
             raise SummariHTTPError("Call authenticate() before reading Summari pages.")
+        seen_call_ids: set[str] = set()
         for page in range(max_pages):
-            refs, html = self._list_page(page)
+            refs, _html = self._list_page(page)
             if not refs:
                 return
-            for ref in refs:
+            new_refs = [ref for ref in refs if ref.call_id not in seen_call_ids]
+            if page > 0 and not new_refs:
+                raise SummariHTTPError(
+                    f"Summari pagination did not advance at page {page}; the page repeated previously seen call IDs."
+                )
+            for ref in new_refs:
                 if start_at is not None and ref.list_call_at is not None and ref.list_call_at < start_at:
                     return
                 if known_call is not None and known_call(ref.call_id):
                     return
+                seen_call_ids.add(ref.call_id)
                 yield ref
-            soup = BeautifulSoup(html, "html.parser")
-            if not soup.select_one(f'a[href*="p={page + 1}"]'):
-                return
         raise SummariHTTPError(f"Summari pagination exceeded safety limit ({max_pages} pages).")
 
     def get_call(self, ref: CallRef) -> httpx.Response:
