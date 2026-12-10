@@ -7,6 +7,8 @@ from typing import Any
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from .mapper import map_summari_call_to_fields
+
 SOURCE_NAME = "Summari"
 STREAM_NAME = "processed_calls"
 SECTION_ID = 26
@@ -67,25 +69,10 @@ class PostgresStore:
             (SECTION_ID, RECORD_KIND, str(call_id)),
         ).fetchone() is not None
 
-    @staticmethod
-    def _typed_column_values(field_number: str, call: dict[str, Any]) -> dict[str, Any]:
-        mapping: dict[str, dict[str, Any]] = {
-            "1": {"value": call["call_id"]},
-            "2": {"value": call.get("note_id")},
-            "3": {"value": call.get("entity_id")},
-            "4": {"display_name": call.get("entity_type"), "reference_id": call.get("entity_type_code")},
-            "5": {"timestamp": call.get("call_at")},
-            "6": {"value": call.get("duration_sec")},
-            "7": {"display_name": call.get("audio_url")},
-            "8": {"display_name": call.get("call_summary")},
-            "9": {"display_name": call.get("transcript_text")},
-            "10": {"display_name": call.get("source_url")},
-            "11": {"value": call.get("raw_payload")},
-        }
-        return mapping.get(field_number, {})
 
     def save_call(self, call: dict[str, Any], run_id: int) -> bool:
         registry = self._load_registry()
+        mapped_fields = map_summari_call_to_fields(call)
         identity = next((field for field in registry if field["identity"]), None)
         if identity is None or identity["number"] != "1":
             raise RuntimeError("Summari field 1 call_id must be the identity field in section 26")
@@ -121,7 +108,7 @@ class PostgresStore:
                 raise RuntimeError(f"Unsafe generated table name: {table!r}")
             columns: dict[str, Any] = {}
             for field in registry:
-                values = self._typed_column_values(field["number"], call)
+                values = mapped_fields.get(field["number"], {})
                 for kind, value in values.items():
                     column = field["columns"].get(kind)
                     if value is None or not column:
@@ -142,3 +129,4 @@ class PostgresStore:
             )
             self.conn.execute(statement, [columns[name] for name in names])
         return changed
+

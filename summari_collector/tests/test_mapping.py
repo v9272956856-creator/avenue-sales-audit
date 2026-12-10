@@ -5,6 +5,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from summari_collector.mapping import parse_call_html
+from summari_collector.mapper import map_summari_call_to_fields
 from summari_collector.storage import SOURCE_TIMEZONE_RESOLUTION
 
 
@@ -61,5 +62,41 @@ class SummariMappingTests(unittest.TestCase):
         self.assertEqual(result["call_id"], "7002")
 
 
+    def test_maps_all_summari_v22_source_fields_to_section_26(self) -> None:
+        call = parse_call_html(
+            self.html,
+            "https://app.summari.ru/calls/processedcall/7001/change/",
+        )
+
+        mapped = map_summari_call_to_fields(call)
+
+        self.assertEqual(mapped["1"], {"value": "7001"})
+        self.assertEqual(mapped["2"], {"value": "note-88"})
+        self.assertEqual(mapped["3"], {"value": "43981445"})
+        self.assertEqual(mapped["4"], {"display_name": "Сделка", "reference_id": "lead"})
+        self.assertEqual(mapped["5"]["timestamp"], call["call_at"])
+        self.assertEqual(mapped["6"], {"value": 57})
+        self.assertEqual(mapped["7"], {"display_name": "https://audio.example/call.mp3"})
+        self.assertEqual(mapped["8"]["display_name"], call["call_summary"])
+        self.assertEqual(mapped["9"]["display_name"], call["transcript_text"])
+        self.assertEqual(mapped["10"], {"display_name": call["source_url"]})
+        self.assertEqual(mapped["11"], {"value": call["raw_payload"]})
+
+    def test_preserves_nullable_fields_as_none(self) -> None:
+        mapped = map_summari_call_to_fields({"call_id": "7003", "raw_payload": {"fields": {}}})
+
+        self.assertEqual(mapped["1"], {"value": "7003"})
+        self.assertIsNone(mapped["2"]["value"])
+        self.assertIsNone(mapped["5"]["timestamp"])
+        self.assertIsNone(mapped["9"]["display_name"])
+
+    def test_requires_identity_and_captured_source_payload(self) -> None:
+        with self.assertRaisesRegex(ValueError, "call_id is required"):
+            map_summari_call_to_fields({"raw_payload": {"fields": {}}})
+        with self.assertRaisesRegex(ValueError, "raw_payload must be a mapping"):
+            map_summari_call_to_fields({"call_id": "7004"})
+
+
 if __name__ == "__main__":
     unittest.main()
+
