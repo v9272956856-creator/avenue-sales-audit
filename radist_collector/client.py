@@ -26,7 +26,7 @@ class RadistClient:
     def close(self) -> None:
         self.client.close()
 
-    def get(self, path: str, params: dict[str, Any] | None = None, heavy: bool = False) -> dict[str, Any]:
+    def get(self, path: str, params: dict[str, Any] | None = None, heavy: bool = False) -> dict[str, Any] | list[Any]:
         interval = 1.0 if heavy else 0.21
         for attempt in range(6):
             delay = interval - (time.monotonic() - self._last_request)
@@ -48,16 +48,19 @@ class RadistClient:
             if response.is_error:
                 raise RadistAPIError(f"Radist GET {path} failed: HTTP {response.status_code}: {response.text[:1000]}")
             payload = response.json()
-            if not isinstance(payload, dict):
+            if not isinstance(payload, (dict, list)):
                 raise RadistAPIError(f"Unexpected JSON root for {path}: {type(payload).__name__}")
             return payload
         raise RadistAPIError(f"Radist GET {path} failed after retries: HTTP {response.status_code}")
 
     @staticmethod
-    def _data(payload: dict[str, Any], key: str) -> list[dict[str, Any]]:
-        value = payload.get("data", payload)
-        if isinstance(value, dict):
-            value = value.get(key, value.get("items", []))
+    def _data(payload: dict[str, Any] | list[Any], key: str) -> list[dict[str, Any]]:
+        if isinstance(payload, list):
+            value = payload
+        else:
+            value = payload.get("data", payload)
+            if isinstance(value, dict):
+                value = value.get(key, value.get("items", []))
         if not isinstance(value, list):
             return []
         return [item for item in value if isinstance(item, dict)]
@@ -71,8 +74,10 @@ class RadistClient:
                 query["cursor"] = cursor
             payload = self.get(path, query, heavy=heavy)
             yield from self._data(payload, key)
-            meta = payload.get("response_metadata") or {}
-            next_cursor = meta.get("next_cursor") or meta.get("cursor") or payload.get("next_cursor")
+            meta = payload.get("response_metadata") or {} if isinstance(payload, dict) else {}
+            next_cursor = meta.get("next_cursor") or meta.get("cursor") or (
+                payload.get("next_cursor") if isinstance(payload, dict) else None
+            )
             if not next_cursor or str(next_cursor) in seen:
                 break
             cursor = str(next_cursor)
