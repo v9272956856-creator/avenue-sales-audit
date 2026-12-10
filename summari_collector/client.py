@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Iterator
-from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
+from urllib.parse import urlencode, urljoin, urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -44,13 +44,17 @@ class SummariClient:
         if not base_url.strip():
             raise ValueError("SUMMARI_BASE_URL is required")
         self.base_url = base_url.rstrip("/") + "/"
+        parsed_base = urlparse(self.base_url)
+        if parsed_base.scheme != "https" or not parsed_base.netloc:
+            raise ValueError("SUMMARI_BASE_URL must be an HTTPS URL")
+        self._origin = (parsed_base.scheme.lower(), parsed_base.netloc.lower())
         headers = {"Accept": "text/html,application/xhtml+xml", "User-Agent": "AvenueSalesAudit/1.0"}
         if cookie_header.strip():
             headers["Cookie"] = cookie_header.strip()
         self.client = client or httpx.Client(
             timeout=timeout,
             headers=headers,
-            follow_redirects=True,
+            follow_redirects=False,
         )
         self.username = username
         self.password = password
@@ -62,12 +66,31 @@ class SummariClient:
         self.client.close()
 
     def _request(self, method: str, url: str, *, data: dict[str, str] | None = None) -> httpx.Response:
+        self._assert_same_origin(url)
         response: httpx.Response | None = None
         for attempt in range(5):
             wait = self.request_delay - (time.monotonic() - self._last_request)
             if wait > 0:
                 time.sleep(wait)
-            response = self.client.request(method, url, data=data, headers={"Referer": self.base_url})
+            current_method, current_url, current_data = method, url, data
+            for _redirect in range(6):
+                response = self.client.request(
+                    current_method,
+                    current_url,
+                    data=current_data,
+                    headers={"Referer": self.base_url},
+                )
+                if response.status_code not in {301, 302, 303, 307, 308}:
+                    break
+                location = response.headers.get("Location")
+                if not location:
+                    break
+                current_url = urljoin(str(response.url), location)
+                self._assert_same_origin(current_url)
+                if response.status_code == 303 or (response.status_code in {301, 302} and current_method != "GET"):
+                    current_method, current_data = "GET", None
+            else:
+                raise SummariHTTPError("Summari exceeded the same-origin redirect limit.")
             self._last_request = time.monotonic()
             if response.status_code == 429 or response.status_code >= 500:
                 if attempt == 4:
@@ -84,6 +107,11 @@ class SummariClient:
             return response
         status = response.status_code if response is not None else "no response"
         raise SummariHTTPError(f"Summari {method} failed after retries with HTTP {status}")
+
+    def _assert_same_origin(self, url: str) -> None:
+        parsed = urlparse(url)
+        if (parsed.scheme.lower(), parsed.netloc.lower()) != self._origin:
+            raise SummariHTTPError("Summari page referenced a different origin; request was blocked to protect session credentials.")
 
     @staticmethod
     def _looks_like_login(response: httpx.Response) -> bool:
