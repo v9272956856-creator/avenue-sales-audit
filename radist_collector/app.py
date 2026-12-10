@@ -22,6 +22,22 @@ def _objects(value: Any) -> list[dict[str, Any]]:
     return []
 
 
+def _inbox_shape(item: dict[str, Any]) -> dict[str, Any]:
+    contact = item.get("contact") if isinstance(item.get("contact"), dict) else item
+    nested = item.get("chats") or contact.get("chats") or []
+    first_chat = nested[0] if isinstance(nested, list) and nested and isinstance(nested[0], dict) else {}
+    return {
+        "row_keys": sorted(str(key) for key in item)[:40],
+        "contact_keys": sorted(str(key) for key in contact)[:40],
+        "chat_container_type": type(nested).__name__,
+        "chat_count": len(nested) if isinstance(nested, list) else None,
+        "first_chat_keys": sorted(str(key) for key in first_chat)[:40],
+        "first_chat_connection_id": first_chat.get("connection_id"),
+        "first_chat_source_id": first_chat.get("source_id"),
+        "first_chat_connection": first_chat.get("connection") if isinstance(first_chat.get("connection"), (str, int)) else None,
+    }
+
+
 def _flatten_chats(inbox_rows: list[dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     chats: dict[str, dict[str, Any]] = {}
     contacts: dict[str, dict[str, Any]] = {}
@@ -78,6 +94,25 @@ def collect(
         })
         chat_rows = list(client.chats(connection_ids=list(allowed_sources)))
         all_chats, contacts = _flatten_chats(chat_rows)
+        details.update({
+            "inbox_row_count": len(chat_rows),
+            "flattened_chat_count": len(all_chats),
+            "flattened_contact_count": len(contacts),
+            "inbox_shape_samples": [_inbox_shape(item) for item in chat_rows[:3]],
+            "flattened_chat_shape_samples": [
+                {
+                    "keys": sorted(str(key) for key in chat)[:40],
+                    "connection_id": chat.get("connection_id"),
+                    "source_id": chat.get("source_id"),
+                    "connection_id_nested": (
+                        chat.get("connection", {}).get("id")
+                        if isinstance(chat.get("connection"), dict) else None
+                    ),
+                }
+                for chat in list(all_chats.values())[:3]
+            ],
+            "allowed_connection_ids": sorted(allowed_sources),
+        })
         chats = {}
         for chat_id, raw_chat in all_chats.items():
             raw_connection = raw_chat.get("connection") if isinstance(raw_chat.get("connection"), dict) else {}
