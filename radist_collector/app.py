@@ -46,15 +46,20 @@ def _flatten_chats(inbox_rows: list[dict[str, Any]]) -> tuple[dict[str, dict[str
         contact_id = contact.get("id") or item.get("contact_id")
         if contact_id is not None:
             entry = contacts.setdefault(str(contact_id), dict(contact))
+            entry.setdefault("id", contact_id)
+            entry.setdefault("name", item.get("contact_name"))
             entry["chats"] = entry.get("chats") or []
         nested = item.get("chats") or contact.get("chats") or []
         for raw_chat in _objects(nested):
             chat = dict(raw_chat)
+            chat_id = chat.get("id") or chat.get("chat_id")
+            if chat_id is None:
+                continue
+            chat["id"] = chat_id
             chat.setdefault("contact_id", contact_id)
-            if chat.get("id") is not None:
-                chats[str(chat["id"])] = chat
-                if contact_id is not None:
-                    contacts[str(contact_id)]["chats"].append(chat)
+            chats[str(chat_id)] = chat
+            if contact_id is not None:
+                contacts[str(contact_id)]["chats"].append(chat)
     return chats, contacts
 
 
